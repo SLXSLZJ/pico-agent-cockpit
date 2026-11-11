@@ -523,7 +523,7 @@ class LiveEngine {
       const turns = Array.isArray(projections?.values?.turnOutline) ? projections.values.turnOutline : [];
       const lastPrompt = turns[turns.length - 1]?.prompt;
       const lastUserInput = typeof lastPrompt === 'string' && lastPrompt.trim()
-        ? clampText(lastPrompt, 600)
+        ? clampText(lastPrompt, 50_000)
         : undefined;
       if (lastUserInput) agent.lastUserInput = lastUserInput;
       const pressure = projections?.values?.contextPressure;

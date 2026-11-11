@@ -55,7 +55,7 @@ export function mapDshSessionItem(item, overlay = {}) {
   const now = overlay.now ?? Date.now();
   const turns = Array.isArray(values.turnOutline) ? values.turnOutline : [];
   const lastTurn = turns[turns.length - 1];
-  const lastUserInput = lastTurn?.prompt ? clampText(lastTurn.prompt, 600) : undefined;
+  const lastUserInput = lastTurn?.prompt ? clampText(lastTurn.prompt, 50_000) : undefined;
 
   const title = clampText(
     values.title ||

@@ -274,8 +274,6 @@ private fun AgentOutputCard(agent: Agent) {
                 text = userInput,
                 color = PicoTheme.colorScheme.labelPrimary,
                 style = PicoTheme.typography.bodyMedium,
-                maxLines = 4,
-                overflow = TextOverflow.Ellipsis,
             )
             Text(
                 text = "Agent",

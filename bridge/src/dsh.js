@@ -213,7 +213,8 @@ export class DshClient {
     let value;
     try {
       value = await this.rpc('session/wait', {
-        request: { sessionId, timeoutMs: 1, maxMessages: 4 },
+        // 运行中的会话可能连续很多 tool-call；向前多取几条才能找到上一段 text 输出。
+        request: { sessionId, timeoutMs: 1, maxMessages: 24 },
       });
     } catch {
       return null;
@@ -230,7 +231,8 @@ export class DshClient {
         .join('\n')
         .trim();
       if (text.length === 0) continue;
-      return { text: truncate(text, 600), at: Number(event.time) || Date.now() };
+      // 头显要完整阅读输出；只保留一个防异常日志的兜底上限（10 万字符）。
+      return { text: truncate(text, 100_000), at: Number(event.time) || Date.now() };
     }
     return null;
   }
