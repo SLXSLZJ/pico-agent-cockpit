@@ -103,3 +103,39 @@
 
 - 桥端合并事件：同一 agent 100ms 内合并；全量 snapshot 每 30s 兜底。
 - 头显 UI 刷新 ≤5 Hz（非焦点窗 ≤2 Hz）；Compose state 用不可变数据类整体替换，避免每帧写。
+
+## 8. 局域网配对与发现（v0.1 新增）
+
+目标：头显不再手输 IP / port / token，只输入 PC 桥窗口显示的 4 位配对码。
+
+### 8.1 UDP 发现
+- 端口：UDP `8766`（可用 `--pair-port` 修改）
+- App 广播（同时向 `255.255.255.255:8766` 与模拟器宿主 `10.0.2.2:8766` 发送）：
+  ```json
+  {"service":"pico-agent-bridge","type":"probe","protocol":1}
+  ```
+- 桥向发送方单播回复：
+  ```json
+  {"service":"pico-agent-bridge","type":"announce","protocol":1,
+   "name":"LZJ-PC","httpPort":8765,"wsPort":8765,"version":"0.1.0"}
+  ```
+- `announce` 不包含配对码；配对码只显示在 PC 桥窗口。
+
+### 8.2 HTTP 配对
+- `POST http://<pc>:<httpPort>/pair`
+  ```json
+  {"pin":"1234","name":"PICO Headset"}
+  ```
+  成功 `200`：
+  ```json
+  {"ok":true,"token":"<64 hex>","name":"PICO Headset","wsPort":8765,
+   "server":{"name":"pico-space-bridge","version":"0.1.0"}}
+  ```
+  失败：`400`（`invalid_pin` / `pin_expired` / `invalid_body`）或 `429`（`too_many_attempts`），body 含 `error` 与中文 `message`。
+- `GET /pair/info`：返回服务名、`pinRequired`、已配对设备数，不返回配对码。
+- 配对码规则：4 位数字、10 分钟有效、最多 8 次尝试、**每次配对成功后自动轮换**；PC 桥窗口会打印新码。
+- 设备 token：32 字节随机数的 64 位十六进制，桥端只存 `sha256(token)`，文件 `~/.pico-space-bridge/devices.json`。
+
+### 8.3 WebSocket 鉴权
+- `ws://<pc>:<wsPort>/ws?token=<设备 token 或 dev token>` 均可；
+- `/health` 新增 `pairing: {enabled, devices, pinExpiresAt, attempts}`。

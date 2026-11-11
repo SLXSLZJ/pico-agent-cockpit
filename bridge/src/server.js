@@ -9,7 +9,9 @@
  * Spike transport only: plaintext WS, fixed dev token, loopback by default. Do not expose publicly.
  */
 import http from 'node:http';
+import os from 'node:os';
 import { WebSocketServer } from 'ws';
+import { DISCOVERY_SERVICE } from './pairing.js';
 
 export const SERVER_NAME = 'pico-space-bridge';
 export const SERVER_VERSION = '0.1.0';
@@ -29,15 +31,17 @@ export class BridgeServer {
    * @param {{
    *   host:string, port:number, token:string, engine:Engine,
    *   snapshotMs?:number, log?:(line:string)=>void,
+   *   pairing?:object|null,
    * }} options
    */
-  constructor({ host, port, token, engine, snapshotMs = 30_000, log = () => {} }) {
+  constructor({ host, port, token, engine, snapshotMs = 30_000, log = () => {}, pairing = null }) {
     this.host = host;
     this.port = port;
     this.token = token;
     this.engine = engine;
     this.snapshotMs = snapshotMs;
     this.log = log;
+    this.pairing = pairing;
     this.mode = engine.mode;
     this.startedAt = 0;
     this.httpServer = null;
@@ -54,7 +58,7 @@ export class BridgeServer {
   }
 
   async start() {
-    this.httpServer = http.createServer((req, res) => this._handleHttp(req, res));
+    this.httpServer = http.createServer((req, res) => void this._handleHttp(req, res));
     this.httpServer.on('error', (error) => {
       this.log(`[server] http error: ${error?.code ?? error?.message ?? 'unknown'}`);
     });
@@ -116,6 +120,23 @@ export class BridgeServer {
    */
   _handleHttp(req, res) {
     const url = new URL(req.url ?? '/', `http://${req.headers.host ?? '127.0.0.1'}`);
+    if (req.method === 'POST' && url.pathname === '/pair') {
+      void this._handlePair(req, res);
+      return;
+    }
+    if (req.method === 'GET' && url.pathname === '/pair/info') {
+      const pairingHealth = this.pairing?.getHealth?.() ?? null;
+      this._json(res, 200, {
+        ok: true,
+        service: DISCOVERY_SERVICE,
+        protocol: PROTOCOL_VERSION,
+        name: os.hostname(),
+        version: SERVER_VERSION,
+        pinRequired: Boolean(this.pairing),
+        devices: pairingHealth?.devices ?? 0,
+      });
+      return;
+    }
     if (req.method === 'GET' && url.pathname === '/health') {
       const engineHealth = this.engine.getHealth() ?? {};
       const events = engineHealth.events ?? null;
@@ -132,6 +153,7 @@ export class BridgeServer {
         events,
         ...(sources ? { sources } : {}),
         ...(engineHealth.compat ? { compat: engineHealth.compat } : {}),
+        pairing: this.pairing?.getHealth?.() ?? null,
         degraded:
           engineHealth.degraded ??
           (this.mode === 'live' && (engineHealth.connected !== true || events?.connected !== true)),
@@ -154,8 +176,65 @@ export class BridgeServer {
     this._json(res, 404, { ok: false, error: 'not found' });
   }
 
-  _json(res, status, body) {
-    const text = JSON.stringify(body);
+  /**
+   * @param {http.IncomingMessage} req
+   * @param {http.ServerResponse} res
+   */
+  async _handlePair(req, res) {
+    if (!this.pairing) {
+      this._json(res, 404, { ok: false, error: 'pairing_disabled', message: '此桥未启用配对，请使用 token 连接' });
+      return;
+    }
+    const body = await this._readJsonBody(req);
+    if (!body) {
+      this._json(res, 400, { ok: false, error: 'invalid_body', message: '请求格式错误' });
+      return;
+    }
+    const result = this.pairing.pair({ pin: body.pin, name: body.name });
+    if (result.ok) {
+      this._json(res, 200, {
+        ok: true,
+        token: result.token,
+        name: result.name,
+        wsPort: this.port,
+        server: { name: SERVER_NAME, version: SERVER_VERSION },
+      });
+      return;
+    }
+    this.log(`[pair] 配对失败：${result.error}（${req.socket.remoteAddress ?? 'unknown'}）`);
+    this._json(res, result.status ?? 400, {
+      ok: false,
+      error: result.error,
+      message: result.message,
+    });
+  }
+
+  /** @param {http.IncomingMessage} req @param {number} maxBytes */
+  _readJsonBody(req, maxBytes = 4096) {
+    return new Promise((resolve) => {
+      let size = 0;
+      const chunks = [];
+      req.on('data', (chunk) => {
+        size += chunk.length;
+        if (size > maxBytes) {
+          resolve(null);
+          req.destroy();
+          return;
+        }
+        chunks.push(chunk);
+      });
+      req.on('end', () => {
+        try {
+          resolve(JSON.parse(Buffer.concat(chunks).toString('utf8')));
+        } catch {
+          resolve(null);
+        }
+      });
+      req.on('error', () => resolve(null));
+    });
+  }
+
+  _json(res, status, body) {    const text = JSON.stringify(body);
     res.writeHead(status, {
       'content-type': 'application/json; charset=utf-8',
       'content-length': Buffer.byteLength(text),
@@ -190,7 +269,8 @@ export class BridgeServer {
   _handleConnection(ws, req, url) {
     const connectionId = ++this._connectionSeq;
     const token = url.searchParams.get('token') ?? '';
-    if (token !== this.token) {
+    const validToken = token === this.token || this.pairing?.isValidToken?.(token) === true;
+    if (!validToken) {
       this.log(`[server] rejected connection #${connectionId}: bad token`);
       ws.close(4401, 'invalid token');
       return;

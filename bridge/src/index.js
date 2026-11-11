@@ -21,6 +21,7 @@ import { CodexAdapter } from './codex.js';
 import { assessDshVersion, computeCompatStatus, emptyFeatures, TESTED_DSH_VERSIONS } from './compat.js';
 import { DshClient, DshEventStream, DshRpcError } from './dsh.js';import { AgentRegistry, clampText, mapDshSessionItem, sortAgents } from './registry.js';
 import { MockEngine } from './mock.js';
+import { DEFAULT_DISCOVERY_PORT, DiscoveryResponder, PairingManager } from './pairing.js';
 import { runSelfTest } from './selftest.js';
 import { BridgeServer, SERVER_NAME, SERVER_VERSION, PROTOCOL_VERSION } from './server.js';
 
@@ -1133,6 +1134,9 @@ Options:
   --step-ms <ms>            demo script step interval (default 4000)
   --default-cwd <dir>       new_task session cwd (default %TEMP%\\agent-cockpit-test)
   --agent-preset <name>     new_task agent preset (default minimal)
+  --pin <4digits>           fixed pairing PIN (default: random, printed on startup)
+  --pair-port <udp>         UDP discovery port (default 8766)
+  --no-pairing              disable PIN pairing; only --token connections are accepted
   --self-test               probe the local DSH (version/list/projections/account/events) and exit
   --help                    print this help
 
@@ -1203,6 +1207,19 @@ async function main() {
     return;
   }
 
+  const pairingEnabled = args.noPairing !== true;
+  const pairPort = Math.min(65535, Math.max(1, numberArg(args.pairPort, DEFAULT_DISCOVERY_PORT)));
+  if (pairingEnabled && args.pin !== undefined && !/^\d{4}$/.test(String(args.pin))) {
+    log('[pair] --pin must be exactly 4 digits; using a random PIN instead');
+  }
+  const pairing = pairingEnabled
+    ? new PairingManager({
+        devToken: token,
+        pin: typeof args.pin === 'string' ? args.pin : undefined,
+        log,
+      })
+    : null;
+
   let engine;
   if (mode === 'demo') {
     engine = new MockEngine({ stepMs: options.stepMs, log });
@@ -1229,6 +1246,7 @@ async function main() {
     token: options.token,
     engine,
     snapshotMs: options.snapshotMs,
+    pairing,
     log,
   });
   try {
@@ -1243,6 +1261,19 @@ async function main() {
   const health = engine.getHealth();
   const wsUrl = `ws://${displayHost(options.host)}:${options.port}/ws?token=${token}`;
   const httpUrl = `http://${displayHost(options.host)}:${options.port}/health`;
+
+  let discovery = null;
+  if (pairing) {
+    discovery = new DiscoveryResponder({
+      port: pairPort,
+      httpPort: options.port,
+      wsPort: options.port,
+      name: os.hostname(),
+      version: SERVER_VERSION,
+      log,
+    });
+    await discovery.start();
+  }
   const dshEnabled = mode === 'live' && options.sources.includes('dsh');
   const fileLine = mode === 'live'
     ? ['claude', 'codex']
@@ -1276,6 +1307,10 @@ async function main() {
           : `  events    : n/a (DSH source disabled)`
         : null,
       mode === 'live' ? `  files     : ${fileLine || 'none'} (poll ${options.sourcePollMs}ms)` : null,
+      pairing
+        ? `  pair code : ${pairing.pinInfo.pin}  (headset: Connect -> enter PIN; parent window must stay open)`
+        : '  pair code : disabled (--no-pairing)',
+      pairing ? `  discovery : UDP ${pairPort}` : null,
       `  host bind : ${options.host}${options.host === '0.0.0.0' ? '  (LAN visible: dev use only)' : ''}`,
       `  emulator  : from the Android emulator use 10.0.2.2:${options.port}${options.host === '0.0.0.0' ? '' : ' (or start with --host 0.0.0.0)'}`,
       ...lanLines,
@@ -1290,6 +1325,7 @@ async function main() {
     if (stopping) return;
     stopping = true;
     log(`[main] ${signal} received, shutting down`);
+    discovery?.stop();
     await server.stop();
     await engine.stop();
     process.exitCode = 0;

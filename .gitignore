@@ -47,3 +47,6 @@ docs/screenshots/
 bridge/dist/
 bridge/release/PicoAgentBridge-win64/PicoAgentBridge.exe
 bridge/release/PicoAgentBridge-win64.zip
+
+# Node dependencies (build tooling; bridge has its own ignore)
+node_modules/
