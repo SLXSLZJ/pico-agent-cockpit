@@ -18,18 +18,15 @@ import com.pico.spatial.ui.design.Button
 import com.pico.spatial.ui.design.Divider
 import com.pico.spatial.ui.design.PicoTheme
 import com.pico.spatial.ui.design.Text
-import com.pico.spatial.ui.platform.containers.LocalSpatialNavigator
 
 /**
  * 首次启动引导：让评委/用户在 30 秒内看懂产品并选择路径。
  *
  * - 「开始体验演示」：立即进入内置演示，不需要 PC；状态持久化，下次启动直接进演示。
- * - 「连接我的电脑」：进入连接设置，填写 PC 局域网 IP / 端口 / token（后续由配对码替代）。
+ * - 「连接我的电脑」：打开「连接电脑」窗口，用局域网自动发现 + 4 位配对码连接 PC 桥。
  */
 @Composable
 fun OnboardingPage() {
-    val navigator = LocalSpatialNavigator.current
-
     fun startDemo() {
         BridgeConfig.setOnboardingDone()
         BridgeConfig.setPreferDemo(true)
@@ -42,7 +39,8 @@ fun OnboardingPage() {
         BridgeConfig.setPreferDemo(false)
         AppStore.setOnboardingVisible(false)
         BridgeClient.connect()
-        navigator.openWindowContainer("Settings")
+        // 作为主窗页面展示，保证一定在视野内（不再开一个可能被摆到视野外的新窗口）。
+        AppStore.setConnectVisible(true)
     }
 
     Column(
@@ -102,7 +100,7 @@ fun OnboardingPage() {
         Text(
             text = "· 演示模式不需要电脑，内置完整的多 Agent / 审批 / 钱包数据，适合先体验界面。\n" +
                 "· 连接电脑可查看本机 DSH、Claude Code、Codex 的真实会话；需要 PC 上先启动桥程序。\n" +
-                "· 连接与模型设置之后都能从主窗右上角「设置」随时修改。",
+                "· 连接与模型设置之后都能从主窗右上角「设置」随时修改；设置页「重新配对」可再次打开连接窗口。",
             color = PicoTheme.colorScheme.labelSecondary,
             style = PicoTheme.typography.bodySmall,
         )

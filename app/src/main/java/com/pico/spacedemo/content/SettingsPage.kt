@@ -217,6 +217,16 @@ fun SettingsPage() {
             ) {
                 Text("填入默认值")
             }
+            // 4 位配对码流程：自动发现 + 配对；手填 token 仍保留给高级用户。
+            Button(
+                onClick = {
+                    AppStore.setConnectVisible(true)
+                    // 关掉设置窗，避免盖住主窗里的配对页。
+                    navigator.closeWindowContainer()
+                },
+            ) {
+                Text("重新配对")
+            }
             Spacer(Modifier.weight(1f))
             Button(onClick = { navigator.closeWindowContainer() }) {
                 Text("关闭")

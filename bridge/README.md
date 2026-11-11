@@ -240,6 +240,31 @@ verdict       : ok
   认证或 `session/list` 失败标 `degraded`，App 可回退演示模式；0.2 之前版本标 `unsupported`。
 - DSH 发新版本时：先跑 `--self-test`，看哪个 feature 变红，再只改 `src/dsh.js` / `src/compat.js`。
 
+## 2.2 局域网发现 + 4 位配对码
+
+头显不再需要手输 IP/token：App「连接电脑」会自动发现同 Wi-Fi 的桥，输入 PC 窗口里的
+4 位配对码即可。协议见 `docs/spatial-bridge-protocol.md` §8。
+
+```powershell
+# 终端 A：固定 PIN 便于自动化（默认随机 PIN，启动横幅会打印）
+node src/index.js --mode demo --host 0.0.0.0 --port 18769 --token dev-token --pin 1234 --pair-port 18770
+
+# 终端 B：HTTP 配对，拿长期设备 token（60 位 hex）
+$pair = Invoke-RestMethod -Uri http://127.0.0.1:18769/pair -Method POST `
+  -ContentType 'application/json' -Body '{"pin":"1234","name":"PICO Headset"}'
+$pair.token
+
+# 用设备 token 连接 WS（dev token 也仍然有效）
+node test-client.js --url "ws://127.0.0.1:18769/ws?token=$($pair.token)"
+
+# UDP 发现探测（App 同款 probe）
+node -e "const d=require('node:dgram').createSocket('udp4');d.on('message',(m)=>console.log(m.toString()));d.bind(()=>{d.send(JSON.stringify({service:'pico-agent-bridge',type:'probe',protocol:1}),18770,'127.0.0.1')})"
+```
+
+安全规则：配对码 4 位、10 分钟、最多 8 次尝试、每次成功配对后轮换；设备 token 32 字节随机，
+桥端只存 `sha256(token)` 到 `~/.pico-space-bridge/devices.json`；`/health.pairing` 只暴露设备数，
+不暴露配对码。`--no-pairing` 可关闭配对（只接受 `--token`）。
+
 ## 3. 协议实现对照
 
 ### 连接 / 帧

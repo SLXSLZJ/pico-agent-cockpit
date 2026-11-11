@@ -166,9 +166,7 @@ object PairingClient {
         httpClient.newCall(request).enqueue(object : Callback {
             override fun onFailure(call: Call, error: IOException) {
                 val message = when (error) {
-                    is SocketTimeoutException,
-                    is InterruptedIOException,
-                    -> "配对超时：PC 桥没有响应，请确认桥已启动、防火墙放行 8765/8766"
+                    is InterruptedIOException -> "配对超时：PC 桥没有响应，请确认桥已启动、防火墙放行 8765/8766"
                     is ConnectException -> "无法连接电脑：请确认 PICO 与 PC 在同一 Wi-Fi，且防火墙放行 8765/8766"
                     is UnknownHostException -> "无法解析电脑地址，请改用「手动输入 IP」填写"
                     else -> "无法连接电脑：${error.message ?: "网络错误"}"
@@ -248,7 +246,8 @@ object PairingClient {
                     val host = packet.address?.hostAddress ?: continue
                     val raw = String(packet.data, 0, packet.length, Charsets.UTF_8)
                     val device = parseAnnounce(raw, host) ?: continue
-                    if (found.putIfAbsent(device.key, device) == null) {
+                    if (!found.containsKey(device.key)) {
+                        found[device.key] = device
                         post { onDevice(device) }
                     }
                 } catch (_: SocketTimeoutException) {
@@ -310,7 +309,7 @@ object PairingClient {
 
     private fun pairErrorMessage(code: Int, json: JSONObject?): String {
         val error = json?.optString("error", "").orEmpty()
-        val message = json?.optString("message", "").trim().orEmpty()
+        val message = json?.optString("message", "").orEmpty().trim()
         return when (error) {
             "invalid_pin" -> "配对码错误，请核对 PC 桥窗口里的 4 位数字"
             "pin_expired" -> "配对码已过期，请在 PC 桥窗口查看新的 4 位配对码"

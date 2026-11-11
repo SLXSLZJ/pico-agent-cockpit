@@ -59,6 +59,8 @@ fun mainApp(scope: SpatialAppScope) =
                 WalletPage()
             }
         }
+        // 连接电脑：作为主窗页面显示（AgentDetailPage 根据 AppStore.showConnect 渲染），
+        // 不再单独开 WindowContainer，避免新窗口被摆到视野外。
         // 设置窗口不自动打开；主窗动作栏「设置」按钮通过 navigator 打开。
         WindowContainer(
             id = "Settings",

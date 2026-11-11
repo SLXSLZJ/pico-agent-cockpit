@@ -64,6 +64,11 @@ object AppStore {
         it.copy(showOnboarding = visible, updatedAt = System.currentTimeMillis())
     }
 
+    /** 「连接电脑」页面显隐；作为主窗页面展示，避免新窗口被摆到视野外。 */
+    fun setConnectVisible(visible: Boolean) = dispatch {
+        it.copy(showConnect = visible, updatedAt = System.currentTimeMillis())
+    }
+
     fun applyHello(
         serverName: String,
         serverVersion: String,

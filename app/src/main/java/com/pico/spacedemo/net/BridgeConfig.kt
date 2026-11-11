@@ -152,4 +152,16 @@ object BridgeConfig {
         if (preferDemo) setPreferDemo(false)
         prefs?.edit()?.putLong(KEY_LAST_CONNECTED_AT, lastConnectedAt)?.apply()
     }
+
+    /**
+     * 开发/验收辅助：SharedPreferences 里 `debug_open_connect=true` 时，
+     * 启动后自动弹出「连接电脑」窗口（读取一次后清除）。供无手势环境截图/验收用。
+     */
+    @Synchronized
+    fun consumeDebugOpenConnect(): Boolean {
+        val stored = prefs ?: return false
+        if (!stored.getBoolean("debug_open_connect", false)) return false
+        stored.edit()?.putBoolean("debug_open_connect", false)?.apply()
+        return true
+    }
 }

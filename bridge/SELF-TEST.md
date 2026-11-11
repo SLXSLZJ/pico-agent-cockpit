@@ -392,3 +392,15 @@ exit=0
 - 非破坏性：不发送 prompt、不做审批，只探测 version/list/projections/account/events；
 - 退出码 0 = 核心可用；2 = 核心不可用（认证或 session/list 失败）；
 - 兼容策略与降级字段见 README §2.1。
+
+## 配对 / 发现 实测（2026-11-11）
+
+```powershell
+node src/index.js --mode demo --host 0.0.0.0 --port 18769 --token dev-token --pin 1234 --pair-port 18770
+```
+
+- `POST /pair {"pin":"1234","name":"PICO Test Headset"}` → `200 {"ok":true,"token":"<64 hex>","wsPort":18769}`；
+- 用该 token 连 WS：hello + snapshot（3 mock agents）+ pong 正常；
+- UDP 8766/18770 probe → announce `{"name":"MSI","httpPort":18769,"wsPort":18769,"version":"0.1.0"}`；
+- 错误配对码 → `400 {"error":"invalid_pin"}`；配对成功后 `/health.pairing.devices=1`、配对码已轮换；
+- 已重建 `PicoAgentBridge.exe` 并复测：exe HTTP 配对 200 + token WS 正常。

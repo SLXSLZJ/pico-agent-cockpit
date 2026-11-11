@@ -22,6 +22,7 @@ import com.pico.spacedemo.data.ConnectionStatus
 import com.pico.spacedemo.data.Pending
 import com.pico.spacedemo.data.actionLabel
 import com.pico.spacedemo.net.BridgeClient
+import com.pico.spacedemo.net.BridgeConfig
 import com.pico.spatial.ui.design.Button
 import com.pico.spatial.ui.design.Divider
 import com.pico.spatial.ui.design.LinearProgressIndicator
@@ -43,12 +44,19 @@ fun AgentDetailPage() {
         OnboardingPage()
         return
     }
+    if (state.showConnect) {
+        ConnectPage(onClose = { AppStore.setConnectVisible(false) })
+        return
+    }
 
     // SPIKE DEMO：自动打开副窗，便于无手势环境下验证多窗口；正式版改为工具栏按钮。
     val navigator = LocalSpatialNavigator.current
     LaunchedEffect(Unit) {
         navigator.openWindowContainer("AgentBoard")
         navigator.openWindowContainer("Wallet")
+        if (BridgeConfig.consumeDebugOpenConnect()) {
+            AppStore.setConnectVisible(true)
+        }
     }
 
     val agent = state.selectedAgent
