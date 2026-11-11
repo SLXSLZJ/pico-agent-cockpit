@@ -1,0 +1,21 @@
+{
+  "name": "pico-space-bridge",
+  "version": "0.1.0",
+  "private": true,
+  "description": "PC bridge daemon for PICO spatial agent cockpit: DSH live adapter + mock demo, Spatial Bridge Protocol v0",
+  "type": "module",
+  "main": "src/index.js",
+  "scripts": {
+    "start": "node src/index.js",
+    "start:demo": "node src/index.js --mode demo --host 127.0.0.1 --port 8765",
+    "start:live": "node src/index.js --mode live --host 127.0.0.1 --port 8765",
+    "test-client": "node test-client.js"
+  },
+  "engines": {
+    "node": ">=20"
+  },
+  "dependencies": {
+    "ws": "^8.18.0",
+    "yaml": "^2.6.0"
+  }
+}

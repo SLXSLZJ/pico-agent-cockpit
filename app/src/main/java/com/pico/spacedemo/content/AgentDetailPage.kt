@@ -1,0 +1,430 @@
+package com.pico.spacedemo.content
+
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import com.pico.spacedemo.data.Agent
+import com.pico.spacedemo.data.AppStore
+import com.pico.spacedemo.data.ConnectionStatus
+import com.pico.spacedemo.data.Pending
+import com.pico.spacedemo.net.BridgeClient
+import com.pico.spatial.ui.design.Button
+import com.pico.spatial.ui.design.Divider
+import com.pico.spatial.ui.design.LinearProgressIndicator
+import com.pico.spatial.ui.design.PicoTheme
+import com.pico.spatial.ui.design.Text
+import com.pico.spatial.ui.platform.containers.LocalSpatialNavigator
+import org.json.JSONObject
+
+/**
+ * 默认空间窗口：选中 Agent 的详情 + 快捷动作。
+ *
+ * 待处理与动作按钮放在首屏，避免评审需要滚动才能批准/停止。
+ */
+@Composable
+fun AgentDetailPage() {
+    // SPIKE DEMO：自动打开副窗，便于无手势环境下验证多窗口；正式版改为工具栏按钮。
+    val navigator = LocalSpatialNavigator.current
+    LaunchedEffect(Unit) {
+        navigator.openWindowContainer("AgentBoard")
+        navigator.openWindowContainer("Wallet")
+    }
+
+    val state = AppStore.state
+    val agent = state.selectedAgent
+
+    Column(
+        modifier = Modifier
+            .fillMaxSize()
+            .verticalScroll(rememberScrollState())
+            .padding(28.dp),
+        verticalArrangement = Arrangement.spacedBy(12.dp),
+    ) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Column(
+                modifier = Modifier.weight(1f),
+                verticalArrangement = Arrangement.spacedBy(2.dp),
+            ) {
+                Text(
+                    text = "Agent 驾驶舱",
+                    color = PicoTheme.colorScheme.labelPrimary,
+                    style = PicoTheme.typography.headlineLarge.copy(fontSize = 34.sp),
+                )
+                Text(
+                    text = bridgeSubtitle(state.connection, state.serverName, state.serverVersion),
+                    color = PicoTheme.colorScheme.labelSecondary,
+                    style = PicoTheme.typography.bodySmall,
+                )
+            }
+            ConnectionPill(state.connection)
+        }
+
+        Divider()
+
+        if (agent == null) {
+            EmptyCard("尚未收到 Agent 数据。PC 桥不可用时会自动进入演示模式，请稍候…")
+        } else {
+            AgentHeader(agent)
+
+            if (agent.status.isUnavailable) {
+                SurfaceCard {
+                    SectionTitle("此会话暂不可用")
+                    Text(
+                        text = agent.unavailableReason
+                            ?: "该会话由旧版 DSH 创建，需要先在桌面端迁移会话日志后才能读取。",
+                        color = PicoTheme.colorScheme.labelSecondary,
+                        style = PicoTheme.typography.bodySmall,
+                    )
+                }
+            }
+
+            if (agent.pending.isNotEmpty()) {
+                SectionTitle("待处理（${agent.pending.size}）")
+                agent.pending.forEach { pending ->
+                    PendingCard(pending = pending, agentId = agent.id)
+                }
+            }
+
+            AgentActionRow(agent)
+
+            // 最近输出信息量最大：占满主区域、完整渲染（不截断、不折行压缩）。
+            AgentOutputCard(agent)
+
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(14.dp),
+                verticalAlignment = Alignment.Top,
+            ) {
+                Column(
+                    modifier = Modifier.weight(1f),
+                    verticalArrangement = Arrangement.spacedBy(12.dp),
+                ) {
+                    AgentInfoCard(agent)
+                    AgentTaskCard(agent)
+                }
+                Column(
+                    modifier = Modifier.weight(1f),
+                    verticalArrangement = Arrangement.spacedBy(12.dp),
+                ) {
+                    AgentUsageCard(agent)
+                    FeedbackBlock()
+                }
+            }
+        }
+    }
+}
+
+private fun bridgeSubtitle(
+    connection: ConnectionStatus,
+    serverName: String,
+    serverVersion: String,
+): String = when (connection) {
+    ConnectionStatus.DEMO -> "Spatial Bridge · 内置演示数据（未连接 PC 桥）"
+    else -> "Spatial Bridge · ${serverName.ifBlank { "未连接" }} ${serverVersion}".trim()
+}
+
+@Composable
+private fun AgentHeader(agent: Agent) {
+    Row(
+        modifier = Modifier.fillMaxWidth(),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(12.dp),
+    ) {
+        Column(
+            modifier = Modifier.weight(1f),
+            verticalArrangement = Arrangement.spacedBy(2.dp),
+        ) {
+            Text(
+                text = agent.title.ifBlank { "未命名 Agent" },
+                color = PicoTheme.colorScheme.labelPrimary,
+                style = PicoTheme.typography.titleLarge.copy(fontSize = 30.sp),
+                maxLines = 2,
+                overflow = TextOverflow.Ellipsis,
+            )
+            Text(
+                text = "${agent.sourceLabel} · ${agent.id}",
+                color = PicoTheme.colorScheme.labelSecondary,
+                style = PicoTheme.typography.bodySmall,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+        }
+        StatusPill(agent.status)
+    }
+}
+
+@Composable
+private fun AgentInfoCard(agent: Agent) {
+    SurfaceCard {
+        InfoRow(label = "来源", value = agent.sourceLabel)
+        InfoRow(label = "工作目录", value = agent.cwd ?: "未提供")
+        InfoRow(
+            label = "状态",
+            value = agent.status.label,
+            valueColor = statusColor(agent.status),
+        )
+        InfoRow(label = "最近更新", value = formatClock(agent.updatedAt))
+        InfoRow(
+            label = "待处理",
+            value = agent.pending.size.toString(),
+            valueColor = if (agent.pending.isEmpty()) {
+                PicoTheme.colorScheme.labelPrimary
+            } else {
+                PicoTheme.colorScheme.alert
+            },
+        )
+    }
+}
+
+@Composable
+private fun AgentTaskCard(agent: Agent) {
+    SurfaceCard {
+        SectionTitle("当前任务")
+        val task = agent.currentTask
+        if (task == null) {
+            Text(
+                text = "暂无进行中的任务",
+                color = PicoTheme.colorScheme.labelSecondary,
+                style = PicoTheme.typography.bodySmall,
+            )
+        } else {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Text(
+                    text = task.title.ifBlank { "未命名任务" },
+                    modifier = Modifier.weight(1f),
+                    color = PicoTheme.colorScheme.labelSecondary,
+                    style = PicoTheme.typography.bodySmall,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+                Text(
+                    text = "${(task.progress * 100).toInt()}%",
+                    color = PicoTheme.colorScheme.labelSecondary,
+                    style = PicoTheme.typography.bodySmall,
+                )
+            }
+            LinearProgressIndicator(
+                progress = { task.progress },
+                modifier = Modifier.fillMaxWidth(),
+            )
+        }
+    }
+}
+
+@Composable
+private fun AgentOutputCard(agent: Agent) {
+    SurfaceCard {
+        SectionTitle("最近输出")
+        val output = agent.lastOutput?.text?.ifBlank { null }
+        if (output == null) {
+            Text(
+                text = "暂无输出",
+                color = PicoTheme.colorScheme.labelSecondary,
+                style = PicoTheme.typography.bodyMedium,
+            )
+        } else {
+            MarkdownText(markdown = output)
+            agent.lastOutput?.let {
+                Text(
+                    text = "更新于 ${formatClock(it.at)}",
+                    color = PicoTheme.colorScheme.labelTertiary,
+                    style = PicoTheme.typography.bodySmall,
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun AgentUsageCard(agent: Agent) {
+    val usage = agent.usage
+    SurfaceCard {
+        SectionTitle("用量")
+        if (usage == null) {
+            Text(
+                text = "暂无用量数据",
+                color = PicoTheme.colorScheme.labelSecondary,
+                style = PicoTheme.typography.bodySmall,
+            )
+        } else {
+            InfoRow(
+                label = "输入 / 输出 token",
+                value = "${formatTokens(usage.inputTokens)} / ${formatTokens(usage.outputTokens)}",
+            )
+            InfoRow(label = "缓存读取", value = formatTokens(usage.cacheReadTokens))
+            InfoRow(
+                label = "上下文",
+                value = "${formatTokens(usage.contextUsed)} / ${formatTokens(usage.contextWindow)} " +
+                    "(${(usage.contextRatio * 100).toInt()}%)",
+            )
+            InfoRow(label = "成本", value = formatCost(usage.cost))
+        }
+    }
+}
+
+@Composable
+private fun AgentActionRow(agent: Agent) {
+    val navigator = LocalSpatialNavigator.current
+    Row(
+        modifier = Modifier.fillMaxWidth(),
+        horizontalArrangement = Arrangement.spacedBy(10.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Button(
+            onClick = {
+                BridgeClient.sendAction(
+                    action = "send_message",
+                    agentId = agent.id,
+                    payload = JSONObject().put("text", "继续"),
+                )
+            },
+            enabled = agent.capabilities.send,
+        ) {
+            Text("继续")
+        }
+        Button(
+            onClick = { BridgeClient.sendAction(action = "cancel", agentId = agent.id) },
+            enabled = agent.capabilities.cancel,
+        ) {
+            Text("停止")
+        }
+        Button(onClick = { BridgeClient.refresh() }) {
+            Text("刷新")
+        }
+        Spacer(Modifier.weight(1f))
+        Button(onClick = { navigator.openWindowContainer("AgentBoard") }) {
+            Text("Agent 看板")
+        }
+        Button(onClick = { navigator.openWindowContainer("Wallet") }) {
+            Text("钱包")
+        }
+    }
+}
+
+@Composable
+private fun PendingCard(pending: Pending, agentId: String) {
+    SurfaceCard {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Text(
+                text = if (pending.isApproval) "待批准操作" else "待回答问题",
+                modifier = Modifier.weight(1f),
+                color = PicoTheme.colorScheme.labelPrimary,
+                style = PicoTheme.typography.titleSmall,
+            )
+            Pill(
+                text = if (pending.isApproval) "审批" else "提问",
+                color = PicoTheme.colorScheme.alert,
+            )
+        }
+
+        val detail = listOfNotNull(pending.tool, pending.command)
+            .filter { it.isNotBlank() }
+            .joinToString(" · ")
+        if (detail.isNotBlank()) {
+            Text(
+                text = detail,
+                color = PicoTheme.colorScheme.labelPrimary,
+                style = PicoTheme.typography.bodySmall,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+        }
+        pending.reason?.let {
+            Text(
+                text = it,
+                color = PicoTheme.colorScheme.labelSecondary,
+                style = PicoTheme.typography.bodySmall,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+        }
+        pending.questions.forEach { question ->
+            Text(
+                text = question.header,
+                color = PicoTheme.colorScheme.labelPrimary,
+                style = PicoTheme.typography.bodySmall,
+            )
+            question.options.forEach { option ->
+                Text(
+                    text = "· ${option.label}",
+                    color = PicoTheme.colorScheme.labelSecondary,
+                    style = PicoTheme.typography.bodySmall,
+                )
+            }
+        }
+
+        Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+            Button(
+                onClick = {
+                    BridgeClient.sendAction(
+                        action = "approve",
+                        agentId = agentId,
+                        payload = JSONObject()
+                            .put("pendingId", pending.id)
+                            .put("value", "allowed-once"),
+                    )
+                },
+            ) {
+                Text("批准")
+            }
+            Button(
+                onClick = {
+                    BridgeClient.sendAction(
+                        action = "reject",
+                        agentId = agentId,
+                        payload = JSONObject().put("pendingId", pending.id),
+                    )
+                },
+            ) {
+                Text("拒绝")
+            }
+        }
+    }
+}
+
+@Composable
+private fun FeedbackBlock() {
+    val state = AppStore.state
+    state.lastActionResult?.let {
+        Text(
+            text = if (it.ok) {
+                "上次动作：成功"
+            } else {
+                "上次动作：失败（${it.error ?: "未知错误"}）"
+            },
+            color = if (it.ok) PicoTheme.colorScheme.passable else PicoTheme.colorScheme.error,
+            style = PicoTheme.typography.bodySmall,
+        )
+    }
+    state.lastToast?.let {
+        Text(
+            text = "提示：${it.text}",
+            color = PicoTheme.colorScheme.labelSecondary,
+            style = PicoTheme.typography.bodySmall,
+            maxLines = 2,
+            overflow = TextOverflow.Ellipsis,
+        )
+    }
+    state.lastError?.let {
+        Text(
+            text = "连接：$it",
+            color = PicoTheme.colorScheme.error,
+            style = PicoTheme.typography.bodySmall,
+            maxLines = 2,
+            overflow = TextOverflow.Ellipsis,
+        )
+    }
+}

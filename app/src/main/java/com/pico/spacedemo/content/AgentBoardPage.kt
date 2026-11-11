@@ -1,0 +1,154 @@
+package com.pico.spacedemo.content
+
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import com.pico.spacedemo.data.Agent
+import com.pico.spacedemo.data.AppStore
+import com.pico.spatial.ui.design.Button
+import com.pico.spatial.ui.design.Divider
+import com.pico.spatial.ui.design.PicoTheme
+import com.pico.spatial.ui.design.Text
+
+/** 首屏与每次「加载更多」的增量。 */
+private const val PAGE_SIZE = 60
+
+/** 看板筛选：默认只看活跃会话，避免 200+ 条 idle 淹没运行中的 Agent。 */
+private enum class BoardFilter(val label: String) {
+    ACTIVE("活跃"),
+    ALL("全部"),
+    MIGRATION("需迁移"),
+}
+
+private fun BoardFilter.matches(agent: Agent): Boolean = when (this) {
+    BoardFilter.ACTIVE -> agent.status.isActive
+    BoardFilter.ALL -> true
+    BoardFilter.MIGRATION -> agent.status.isUnavailable
+}
+
+/**
+ * Agent 看板：活跃 / 全部 / 需迁移三档筛选 + 60 条一页的增量加载。
+ *
+ * 头部始终显示全局总数、待办与需迁移数量；筛选只影响下方列表，
+ * 让用户在 200+ 会话的大快照里仍能快速定位正在运行的 Agent。
+ */
+@Composable
+fun AgentBoardPage() {
+    val state = AppStore.state
+    val selectedId = state.selectedAgent?.id
+    var filter by remember { mutableStateOf(BoardFilter.ACTIVE) }
+    var visibleCount by remember(filter) { mutableStateOf(PAGE_SIZE) }
+
+    val activeCount = state.agents.count { it.status.isActive }
+    val filtered = state.agents.filter { filter.matches(it) }
+    val shown = filtered.take(visibleCount)
+    val remaining = filtered.size - shown.size
+
+    Column(
+        modifier = Modifier.fillMaxSize().padding(24.dp),
+        verticalArrangement = Arrangement.spacedBy(12.dp),
+    ) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Column(
+                modifier = Modifier.weight(1f),
+                verticalArrangement = Arrangement.spacedBy(2.dp),
+            ) {
+                Text(
+                    text = "Agent 看板",
+                    color = PicoTheme.colorScheme.labelPrimary,
+                    style = PicoTheme.typography.headlineMedium.copy(fontSize = 30.sp),
+                )
+                Text(
+                    text = "总数 ${state.agents.size} · 待办 ${state.pendingTotal} · " +
+                        "需迁移 ${state.unavailableCount} · ${state.connection.label}",
+                    color = PicoTheme.colorScheme.labelSecondary,
+                    style = PicoTheme.typography.bodySmall,
+                )
+            }
+            ConnectionPill(state.connection)
+        }
+
+        Divider()
+
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            FilterChip(
+                text = "${BoardFilter.ACTIVE.label} $activeCount",
+                selected = filter == BoardFilter.ACTIVE,
+                onClick = { filter = BoardFilter.ACTIVE },
+            )
+            FilterChip(
+                text = "${BoardFilter.ALL.label} ${state.agents.size}",
+                selected = filter == BoardFilter.ALL,
+                onClick = { filter = BoardFilter.ALL },
+            )
+            FilterChip(
+                text = "${BoardFilter.MIGRATION.label} ${state.unavailableCount}",
+                selected = filter == BoardFilter.MIGRATION,
+                onClick = { filter = BoardFilter.MIGRATION },
+            )
+            Spacer(Modifier.weight(1f))
+            Text(
+                text = "显示 ${shown.size} / ${filtered.size}",
+                color = PicoTheme.colorScheme.labelTertiary,
+                style = PicoTheme.typography.bodySmall,
+            )
+        }
+
+        if (state.agents.isEmpty()) {
+            EmptyCard("暂无 Agent。等待 PC 桥推送或内置演示数据…")
+            return@Column
+        }
+
+        if (filtered.isEmpty()) {
+            EmptyCard("「${filter.label}」筛选下暂无 Agent。")
+            return@Column
+        }
+
+        Column(
+            modifier = Modifier.weight(1f).verticalScroll(rememberScrollState()),
+            verticalArrangement = Arrangement.spacedBy(12.dp),
+        ) {
+            shown.forEach { agent ->
+                AgentCard(
+                    agent = agent,
+                    selected = agent.id == selectedId,
+                    onClick = { AppStore.selectAgent(agent.id) },
+                )
+            }
+
+            if (remaining > 0) {
+                Button(
+                    onClick = { visibleCount += PAGE_SIZE },
+                    modifier = Modifier.fillMaxWidth(),
+                ) {
+                    Text("加载更多（剩余 $remaining 个）")
+                }
+            } else if (filtered.size > PAGE_SIZE) {
+                Text(
+                    text = "已显示全部 ${filtered.size} 个",
+                    color = PicoTheme.colorScheme.labelTertiary,
+                    style = PicoTheme.typography.bodySmall,
+                )
+            }
+        }
+    }
+}

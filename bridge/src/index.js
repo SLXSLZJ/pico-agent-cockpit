@@ -1,0 +1,850 @@
+#!/usr/bin/env node
+/**
+ * PICO Spatial Bridge — PC side daemon.
+ *
+ *   node src/index.js --mode live|demo --host 127.0.0.1 --port 8765 --token dev-token
+ *
+ * live mode talks to the running DSH Web instance (0.2.2-rc.1 verified):
+ *   - auth: --dsh-token <launch-url-or-token> exchange first, else derive the owner cookie offline
+ *   - read: session/list -> unified Agent model; account/getProfile + getBalance -> Account
+ *   - push: /api/remote.mux "$events" for live status and approval/question waterfalls
+ *   - write: session/prompt, session/cancel, $events/result (approve/reject/answer), session/create (new_task)
+ *
+ * demo mode needs no DSH: three scripted mock agents advance running -> waiting_* -> done.
+ */
+import os from 'node:os';
+import path from 'node:path';
+import { authenticate, AuthError, normalizeDshUrl, defaultCredentialsPath } from './auth.js';
+import { DshClient, DshEventStream, DshRpcError } from './dsh.js';
+import { AgentRegistry, clampText, mapDshSessionItem, sortAgents } from './registry.js';
+import { MockEngine } from './mock.js';
+import { BridgeServer, SERVER_NAME, SERVER_VERSION, PROTOCOL_VERSION } from './server.js';
+
+const LIVE_POLL_MS = 10_000;
+const ACCOUNT_POLL_MS = 60_000;
+const MAX_AGENTS = 0;
+const MERGE_MS = 100;
+const SNAPSHOT_MS = 30_000;
+const DEMO_STEP_MS = 4_000;
+const OUTPUT_ENRICH_LIMIT = 8;
+const DEFAULT_PRESET = 'minimal';
+const EVENT_MAX_ATTEMPTS = 50;
+
+const log = (line) => {
+  const stamp = new Date().toISOString().slice(11, 19);
+  process.stdout.write(`[${stamp}] ${line}\n`);
+};
+
+/**
+ * Live engine: DSH session/list + events -> unified model, plus write actions.
+ */
+class LiveEngine {
+  constructor(options) {
+    this.mode = 'live';
+    this.options = options;
+    this.registry = new AgentRegistry({ mergeMs: options.mergeMs, log });
+    this._handlers = new Set();
+    this._outputCache = new Map();
+    this._lastOutputAt = new Map();
+    this._prevRunning = new Set();
+    this._lastLogSignature = '';
+    this._lastErrorCode = '';
+    this._lastItems = [];
+    this._pendingActionRefresh = null;
+    this._outputBatch = new Set();
+    this._outputTimer = null;
+    this._refreshTimer = null;
+    this._refreshing = false;
+    this._refreshQueued = false;
+    this._pollTimer = null;
+    this._accountTimer = null;
+    this.connected = false;
+    this.version = 'unknown';
+    this.auth = null;
+    this.dsh = null;
+    this.events = null;
+    this.account = null;
+    this._accountSignature = '';
+    this.startedAt = Date.now();
+    this.defaultCwd = options.defaultCwd;
+    this.agentPreset = options.agentPreset;
+    this.maxAgents = options.maxAgents;
+  }
+
+  /** @param {(frame:object)=>void} handler @returns {()=>void} */
+  on(handler) {
+    this._handlers.add(handler);
+    return () => this._handlers.delete(handler);
+  }
+
+  async start() {
+    this.auth = await authenticate({
+      dshUrl: this.options.dshUrl,
+      dshToken: this.options.dshToken,
+      credentialsPath: this.options.credentialsPath,
+      log,
+    });
+    this.dsh = new DshClient({
+      baseUrl: this.auth.baseUrl,
+      authority: this.auth.authority,
+      cookie: this.auth.cookie,
+      clientVersion: `pico-bridge/${SERVER_VERSION}`,
+      log,
+    });
+    this.version = await this.dsh.fetchVersion();
+    log(`[live] DSH ${this.version} at ${this.auth.baseUrl} (auth via ${this.auth.via})`);
+    await this.refresh({ initial: true });
+    await this._fetchAccount({ initial: true });
+    this._startEvents();
+    this._pollTimer = setInterval(() => void this.refresh(), this.options.pollMs);
+    if (this._pollTimer.unref) this._pollTimer.unref();
+    this._accountTimer = setInterval(() => void this._fetchAccount({}), this.options.accountPollMs);
+    if (this._accountTimer.unref) this._accountTimer.unref();
+  }
+
+  async stop() {
+    if (this._pollTimer) clearInterval(this._pollTimer);
+    if (this._accountTimer) clearInterval(this._accountTimer);
+    this._pollTimer = null;
+    this._accountTimer = null;
+    if (this._refreshTimer) clearTimeout(this._refreshTimer);
+    if (this._outputTimer) clearTimeout(this._outputTimer);
+    this._refreshTimer = null;
+    this._outputTimer = null;
+    this.events?.stop();
+    this.events = null;
+    this.registry.dispose();
+  }
+
+  /** @returns {{version:string, connected:boolean, events:object, uptime:number}} */
+  getHealth() {
+    const eventStatus = this.events?.getStatus();
+    return {
+      version: this.version,
+      connected: this.connected === true,
+      uptime: Math.floor((Date.now() - this.startedAt) / 1000),
+      events: eventStatus
+        ? {
+            connected: eventStatus.connected === true,
+            lastEventAt: eventStatus.lastEventAt ?? null,
+            lastReadyAt: eventStatus.lastReadyAt ?? null,
+            reconnectAttempts: eventStatus.attempts,
+            maxAttempts: eventStatus.maxAttempts,
+            retryDelayMs: eventStatus.retryDelayMs,
+            nextRetryAt: eventStatus.nextRetryAt ?? null,
+            exhausted: eventStatus.exhausted === true,
+            lastError: eventStatus.lastError ?? null,
+          }
+        : { connected: false, lastEventAt: null, lastReadyAt: null, reconnectAttempts: 0, maxAttempts: 0, retryDelayMs: 0, nextRetryAt: null, exhausted: false, lastError: 'event stream not started' },
+    };
+  }
+
+  /** @returns {object|null} */
+  getAccount() {
+    return this.account;
+  }
+
+  /** @returns {Array<object>} */
+  getAgents() {
+    return this.registry.snapshot();
+  }
+
+  /**
+   * Full reconcile against session/list.
+   * @param {{initial?:boolean}} [options]
+   */
+  async refresh(options = {}) {
+    if (this._refreshing) {
+      this._refreshQueued = true;
+      return;
+    }
+    this._refreshing = true;
+    try {
+      const items = await this.dsh.listSessions();
+      this.connected = true;
+      this._lastItems = items;
+      const now = Date.now();
+      const currentRunning = new Set(items.filter((item) => item.running === true).map((item) => `dsh:${String(item.sessionId)}`));
+      for (const id of this._prevRunning) if (!currentRunning.has(id)) this._outputCache.delete(id);
+      this._prevRunning = currentRunning;
+      const pendingMap = this.registry.pendingMap();
+      let agents = items.map((item) => {
+        const id = `dsh:${String(item.sessionId)}`;
+        const cached = this._outputCache.get(id);
+        const lastOutput =
+          cached && cached.key === item.updatedAt && !item.running ? cached.output : undefined;
+        return mapDshSessionItem(item, {
+          pending: pendingMap.get(id) ?? [],
+          lastOutput: lastOutput ?? undefined,
+          now,
+        });
+      });
+      agents = sortAgents(agents);
+      const mapped = this.maxAgents > 0 ? agents.slice(0, this.maxAgents) : agents;
+      await this._enrichOutputs(mapped);
+      this.registry.replaceAll(mapped);
+      this._pruneOutputCache(items);
+      if (options.initial || this._lastLogSignature !== signatureOfList(items)) {
+        this._lastLogSignature = signatureOfList(items);
+        const running = items.filter((item) => item.running === true).length;
+        log(`[live] session/list ok: ${items.length} sessions (running ${running}), mapped ${mapped.length} agents`);
+      }
+      this._refreshQueued = false;
+    } catch (error) {
+      this.connected = false;
+      const code = error instanceof DshRpcError ? `${error.endpoint}:${error.code}` : error?.code ?? error?.name;
+      if (this._lastErrorCode !== code) {
+        this._lastErrorCode = code;
+        log(`[live] session/list failed (${code}); keeping last snapshot, ${this.events?.connected ? 'event stream still connected' : 'will retry on next poll'}`);
+      }
+    } finally {
+      this._refreshing = false;
+      if (this._refreshQueued) {
+        this._refreshQueued = false;
+        this._scheduleRefresh(150);
+      }
+    }
+  }
+
+  /**
+   * Fill lastOutput for the agents a headset is most likely to look at:
+   * every running agent plus the most recent still-unenriched ones.
+   * @param {Array<object>} agents sorted selected agents (mutated in place)
+   */
+  async _enrichOutputs(agents) {
+    const targets = [];
+    let extra = 0;
+    for (const agent of agents) {
+      const id = agent.id;
+      if (agent.status === 'running' || agent.status === 'waiting_approval' || agent.status === 'waiting_answer') {
+        targets.push(id);
+      } else if (extra < OUTPUT_ENRICH_LIMIT && !this._outputCache.has(id)) {
+        targets.push(id);
+        extra += 1;
+      }
+      if (targets.length >= OUTPUT_ENRICH_LIMIT + 12) break;
+    }
+    if (targets.length === 0) return;
+    const results = await Promise.allSettled(
+      targets.map(async (id) => {
+        const sessionId = id.slice('dsh:'.length);
+        const output = await this.dsh.lastAssistantOutput(sessionId);
+        return { id, output };
+      }),
+    );
+    const outputs = new Map();
+    for (const result of results) {
+      if (result.status === 'fulfilled' && result.value.output) outputs.set(result.value.id, result.value.output);
+    }
+    for (const agent of agents) {
+      const output = outputs.get(agent.id);
+      if (!output) continue;
+      agent.lastOutput = output;
+      const item = this._lastItems.find((entry) => `dsh:${String(entry.sessionId)}` === agent.id);
+      this._outputCache.set(agent.id, { key: item?.updatedAt, output });
+      this._lastOutputAt.set(agent.id, Date.now());
+    }
+  }
+
+  /** Drop cache rows for sessions no longer listed. @param {Array<object>} items */
+  _pruneOutputCache(items) {
+    if (this._outputCache.size <= items.length + 32) return;
+    const live = new Set(items.map((item) => `dsh:${String(item.sessionId)}`));
+    for (const id of this._outputCache.keys()) if (!live.has(id)) this._outputCache.delete(id);
+  }
+
+  /** @param {object} options */
+  async _fetchAccount({ initial = false } = {}) {
+    try {
+      const parts = await this.dsh.fetchAccountParts();
+      const usageToday = this._usageToday();
+      const account = {
+        provider: 'dsh',
+        profile: parts.profile
+          ? { name: clampText(parts.profile.name ?? 'DSH 用户', 40), contactMasked: String(parts.profile.contact ?? '') }
+          : { name: 'DSH 用户' },
+        balance: parts.balance,
+        bonusWallets: parts.bonusWallets,
+        usageToday,
+        updatedAt: Date.now(),
+      };
+      this.account = account;
+      const signature = JSON.stringify({ ...account, updatedAt: 0 });
+      if (initial || signature !== this._accountSignature) {
+        this._accountSignature = signature;
+        this._emit({ type: 'account.updated', account });
+        log(`[live] account ok: profile=${parts.profile ? 'yes' : 'no'}, wallets=${parts.balance.length}${parts.errors.length ? `, partial (${parts.errors.join(',')})` : ''}`);
+      }
+    } catch (error) {
+      const code = error instanceof DshRpcError ? `${error.endpoint}:${error.code}` : error?.message;
+      log(`[live] account fetch failed (${String(code).slice(0, 80)})`);
+    }
+  }
+
+  /**
+   * Local-midnight aggregation over sessions updated today.
+   *
+   * Caveat: `tokenUsage` is a per-Session cumulative projection, not a per-day ledger, so a
+   * session that started yesterday and is still active contributes its lifetime tokens.
+   * There is no public price model, therefore `cost` is null and `costAvailable` is false —
+   * never 0, which would read as "computed and free".
+   * @returns {object} approximate usage summary for the current local day
+   */
+  _usageToday() {
+    const startOfDay = new Date();
+    startOfDay.setHours(0, 0, 0, 0);
+    const since = startOfDay.getTime();
+    let inputTokens = 0;
+    let outputTokens = 0;
+    let cacheReadTokens = 0;
+    let sessions = 0;
+    for (const item of this._lastItems) {
+      if ((Number(item.updatedAt) || 0) < since) continue;
+      const usage = item.projections?.values?.tokenUsage ?? {};
+      inputTokens += Number(usage.uncachedInputTokens) || 0;
+      outputTokens += Number(usage.outputTokens) || 0;
+      cacheReadTokens += Number(usage.cacheReadTokens) || 0;
+      sessions += 1;
+    }
+    return {
+      inputTokens: Math.trunc(inputTokens),
+      outputTokens: Math.trunc(outputTokens),
+      cacheReadTokens: Math.trunc(cacheReadTokens),
+      sessions,
+      cost: null,
+      costAvailable: false,
+      approximate: true,
+      basis: 'session/list tokenUsage summed for sessions with updatedAt >= local midnight; tokenUsage is per-session cumulative',
+      timezone: Intl.DateTimeFormat().resolvedOptions().timeZone ?? 'local',
+      utcOffsetMinutes: -new Date().getTimezoneOffset(),
+      dayStart: new Date(since).toISOString(),
+    };
+  }
+
+  _startEvents() {
+    this.events = new DshEventStream({
+      wsBaseUrl: this.auth.wsBaseUrl,
+      cookie: this.auth.cookie,
+      maxAttempts: this.options.eventsMaxAttempts,
+      onReady: () => {
+        log('[live] $events stream connected: live status + approval/question forwarding enabled');
+        this._scheduleRefresh(200);
+      },
+      onWaterfall: (frame) => this._onWaterfall(frame),
+      onCancel: (eventId) => this._onCancel(eventId),
+      onEmit: (event, args) => this._onEmit(event, args),
+      log,
+    });
+    this.events.start();
+  }
+
+  /** @param {object} frame waterfall frame from the gateway */
+  _onWaterfall(frame) {
+    const sessionId = String(frame.agentId ?? '');
+    if (!sessionId) return;
+    const agentId = `dsh:${sessionId}`;
+    const event = String(frame.event ?? '');
+    let entry = null;
+    try {
+      if (event === 'approval/request') {
+        const request = frame.request ?? {};
+        entry = {
+          id: String(frame.eventId),
+          kind: 'approval',
+          createdAt: Date.now(),
+        };
+        if (request.toolName) entry.tool = clampText(request.toolName, 40);
+        if (request.reason) entry.reason = clampText(request.reason, 200);
+        if (request.callId) entry.command = clampText(request.callId, 120);
+      } else if (event === 'user-questions/request') {
+        const request = frame.request ?? {};
+        const questions = Array.isArray(request.questions) ? request.questions : [];
+        entry = {
+          id: String(frame.eventId),
+          kind: 'question',
+          createdAt: Date.now(),
+          questions: questions.map((question) => ({
+            id: String(question.id ?? ''),
+            header: clampText(question.header ?? question.question ?? '问题', 80),
+            options: Array.isArray(question.options)
+              ? question.options.map((option) => ({ label: clampText(option.label ?? option, 60) }))
+              : [],
+            multiSelect: question.multiSelect === true,
+          })),
+        };
+        if (request.wait?.callId) entry.callId = String(request.wait.callId);
+      }
+    } catch {
+      entry = null;
+    }
+    if (!entry) return;
+    const pending = this.registry.pendingFor(agentId).filter((item) => item.id !== entry.id);
+    pending.push(entry);
+    this.registry.setPending(agentId, pending);
+    log(`[live] pending ${entry.kind} for ${agentId} (${pending.length} pending)`);
+    if (!this.registry.get(agentId)) this._scheduleRefresh(250);
+  }
+
+  /** @param {string} eventId gateway cancellation id, empty string when the whole stream dropped */
+  _onCancel(eventId) {
+    const pendingMap = this.registry.pendingMap();
+    const touched = [];
+    for (const [agentId, pending] of [...pendingMap.entries()]) {
+      const next = eventId ? pending.filter((entry) => entry.id !== eventId) : [];
+      if (next.length === pending.length) continue;
+      this.registry.setPending(agentId, next);
+      touched.push(agentId);
+      const agent = this.registry.get(agentId);
+      if (agent && next.length === 0 && String(agent.status).startsWith('waiting_')) {
+        this.registry.patch(agentId, { status: 'running', capabilities: { ...agent.capabilities, cancel: true } });
+      }
+    }
+    if (!eventId && touched.length > 0) log(`[live] event stream lost: cleared ${touched.length} stale pending interaction(s), reconciling`);
+    if (touched.length > 0) this._scheduleRefresh(eventId ? 400 : 800);
+  }
+
+  /** @param {string} event @param {any[]} args */
+  _onEmit(event, args) {
+    if (event === 'api-session/status') {
+      const sessionId = String(args[0] ?? '');
+      const running = args[1] === true;
+      const agentId = `dsh:${sessionId}`;
+      const agent = this.registry.get(agentId);
+      if (!agent) {
+        this._scheduleRefresh(300);
+        return;
+      }
+      const pending = this.registry.pendingFor(agentId);
+      const status = running
+        ? 'running'
+        : pending.some((entry) => entry.kind === 'approval')
+          ? 'waiting_approval'
+          : pending.some((entry) => entry.kind === 'question')
+            ? 'waiting_answer'
+            : 'done';
+      this.registry.patch(agentId, {
+        status,
+        usage: agent.usage,
+        capabilities: { ...agent.capabilities, cancel: running },
+      });
+      if (!running) this._queueOutputRefresh(sessionId);
+      this._scheduleRefresh(500);
+      return;
+    }
+    if (event === 'api-session/error') {
+      const sessionId = String(args[0] ?? '');
+      const agentId = `dsh:${sessionId}`;
+      const message = clampText(args[1] ?? '未知错误', 200);
+      if (this.registry.get(agentId)) {
+        this.registry.patch(agentId, {
+          status: 'error',
+          lastOutput: { text: `运行出错：${message}`, at: Date.now() },
+        });
+      }
+      log(`[live] session error reported for ${agentId}`);
+      this._scheduleRefresh(800);
+      return;
+    }
+    if (event === 'api-session/activity') {
+      const sessionId = String(args[0] ?? '');
+      this._queueOutputRefresh(sessionId);
+      return;
+    }
+    if (event === 'api-session/added') {
+      this._scheduleRefresh(500);
+    }
+  }
+
+  /** @param {string} sessionId */
+  _queueOutputRefresh(sessionId) {
+    if (!sessionId) return;
+    this._outputBatch.add(sessionId);
+    if (this._outputTimer) return;
+    this._outputTimer = setTimeout(() => {
+      this._outputTimer = null;
+      const batch = [...this._outputBatch];
+      this._outputBatch.clear();
+      for (const id of batch) {
+        const agentId = `dsh:${id}`;
+        if (!this.registry.get(agentId)) continue;
+        void this._refreshOutput(id);
+      }
+    }, 400);
+    if (typeof this._outputTimer.unref === 'function') this._outputTimer.unref();
+  }
+
+  /** @param {string} sessionId */
+  async _refreshOutput(sessionId) {
+    const agentId = `dsh:${sessionId}`;
+    const output = await this.dsh.lastAssistantOutput(sessionId);
+    if (!output) return;
+    this.registry.patch(agentId, (agent) => ({ ...agent, lastOutput: output, updatedAt: Math.max(agent.updatedAt, output.at) }));
+    const item = this._lastItems.find((entry) => String(entry.sessionId) === sessionId);
+    this._outputCache.set(agentId, { key: item?.updatedAt, output });
+    log('[live] lastOutput refreshed for one session');
+  }
+
+  _scheduleRefresh(delayMs) {
+    if (this._refreshTimer) return;
+    this._refreshTimer = setTimeout(() => {
+      this._refreshTimer = null;
+      void this.refresh();
+    }, delayMs);
+    if (typeof this._refreshTimer.unref === 'function') this._refreshTimer.unref();
+  }
+
+  /** @param {object} frame */
+  _emit(frame) {
+    for (const handler of this._handlers) {
+      try {
+        handler(frame);
+      } catch (error) {
+        log(`[live] subscriber failed: ${error?.message ?? error}`);
+      }
+    }
+  }
+
+  /**
+   * Translate one headset action into DSH calls.
+   * @param {object} frame protocol action frame
+   * @returns {Promise<{ok:boolean,error?:string,data?:object}>}
+   */
+  async handleAction(frame) {
+    const action = String(frame?.action ?? '');
+    const payload = frame?.payload && typeof frame.payload === 'object' ? frame.payload : {};
+    const agentId = typeof frame?.agentId === 'string' ? frame.agentId : '';
+    const sessionIdOf = (id) => (id.startsWith('dsh:') ? id.slice('dsh:'.length) : id);
+    try {
+      switch (action) {
+        case 'send_message': {
+          const text = typeof payload.text === 'string' ? payload.text.trim() : '';
+          if (!agentId) return { ok: false, error: 'agentId is required' };
+          if (!text) return { ok: false, error: 'payload.text is required' };
+          if (!this.registry.get(agentId)) return { ok: false, error: `unknown agentId: ${agentId}` };
+          const sessionId = sessionIdOf(agentId);
+          const result = await this.dsh.prompt({ sessionId, text });
+          this._scheduleRefresh(400);
+          if (!result.accepted) return { ok: false, error: 'session/prompt was not accepted' };
+          log('[live] session/prompt accepted');
+          return { ok: true, data: { agentId, accepted: result.accepted, requestId: result.requestId } };
+        }
+        case 'cancel': {
+          if (!agentId) return { ok: false, error: 'agentId is required' };
+          const sessionId = sessionIdOf(agentId);
+          await this.dsh.cancel(sessionId);
+          this._scheduleRefresh(400);
+          log(`[live] session/cancel accepted for ${agentId}`);
+          return { ok: true, data: { agentId, cancelled: true } };
+        }
+        case 'approve':
+        case 'reject': {
+          if (!agentId) return { ok: false, error: 'agentId is required' };
+          const pending = this.registry.pendingFor(agentId);
+          const approval = payload.pendingId
+            ? pending.find((entry) => entry.id === String(payload.pendingId))
+            : pending.find((entry) => entry.kind === 'approval');
+          if (!approval) return { ok: false, error: 'no pending approval for this agent' };
+          if (!this.events?.connected || !this.events.clientId) {
+            return { ok: false, error: 'DSH event stream is not connected; approval cannot be settled' };
+          }
+          const value = action === 'approve' ? 'allowed-once' : 'rejected';
+          await this.dsh.resolveRemoteEvent({ clientId: this.events.clientId, eventId: approval.id, value });
+          this._settlePending(agentId, approval.id);
+          this._scheduleRefresh(300);
+          log(`[live] $events/result ${value === 'allowed-once' ? 'allowed-once' : 'rejected'} accepted for ${agentId}`);
+          return { ok: true, data: { agentId, pendingId: approval.id, decision: value } };
+        }
+        case 'answer': {
+          if (!agentId) return { ok: false, error: 'agentId is required' };
+          const answers = Array.isArray(payload.answers) ? payload.answers : [];
+          if (answers.length === 0) return { ok: false, error: 'payload.answers is required' };
+          const pending = this.registry.pendingFor(agentId);
+          const question = payload.pendingId
+            ? pending.find((entry) => entry.id === String(payload.pendingId))
+            : pending.find((entry) => entry.kind === 'question');
+          if (!question) return { ok: false, error: 'no pending question for this agent' };
+          const normalized = answers.map((answer) => ({
+            id: String(answer.id ?? ''),
+            selected: Array.isArray(answer.selected) ? answer.selected.map((label) => String(label)) : [],
+            ...(typeof answer.custom === 'string' ? { custom: answer.custom } : {}),
+          }));
+          if (this.events?.connected && this.events.clientId) {
+            await this.dsh.resolveRemoteEvent({
+              clientId: this.events.clientId,
+              eventId: question.id,
+              value: { answers: normalized },
+            });
+          } else if (question.callId) {
+            await this.dsh.answerQuestion({ agentId: sessionIdOf(agentId), callId: question.callId, answers: normalized });
+          } else {
+            return { ok: false, error: 'question has no answer channel (no event stream, no callId)' };
+          }
+          this._settlePending(agentId, question.id);
+          this._scheduleRefresh(300);
+          log(`[live] question answered for ${agentId} (${normalized.length} answers)`);
+          return { ok: true, data: { agentId, pendingId: question.id, answered: normalized.length } };
+        }
+        case 'new_task': {
+          const text = typeof payload.text === 'string' ? payload.text.trim() : '';
+          if (!text) return { ok: false, error: 'payload.text is required' };
+          const cwd = typeof payload.cwd === 'string' && payload.cwd.length > 0 ? payload.cwd : this.defaultCwd;
+          const created = await this.dsh.createSession({ cwd, agentPreset: this.agentPreset });
+          const sessionId = String(created.sessionId);
+          const newAgentId = `dsh:${sessionId}`;
+          this.registry.upsert({
+            id: newAgentId,
+            source: 'dsh',
+            title: clampText(text, 80),
+            cwd,
+            status: 'running',
+            currentTask: { id: 'turn-0', title: clampText(text, 80) },
+            usage: { inputTokens: 0, outputTokens: 0, cacheReadTokens: 0 },
+            capabilities: { send: true, approve: true, cancel: true, upload: false },
+            updatedAt: Date.now(),
+          });
+          const prompt = await this.dsh.prompt({ sessionId, text });
+          this._scheduleRefresh(500);
+          if (!prompt.accepted) return { ok: false, error: 'session/prompt was not accepted' };
+          log('[live] session/create + session/prompt accepted');
+          return { ok: true, data: { agentId: newAgentId, sessionId, accepted: prompt.accepted, requestId: prompt.requestId } };
+        }
+        case 'refresh': {
+          await this.refresh();
+          return { ok: true, data: { agents: this.registry.size, sessions: this._lastItems.length, at: Date.now() } };
+        }
+        default:
+          return { ok: false, error: `unknown action: ${action || '(empty)'}` };
+      }
+    } catch (error) {
+      const code = error instanceof DshRpcError ? error.code : error?.code;
+      const message = error instanceof DshRpcError ? error.message : error?.message;
+      log(`[live] action ${action} failed (${String(code ?? 'error').slice(0, 60)})`);
+      return { ok: false, error: clampText(`${code ? `${code}: ` : ''}${message ?? 'action failed'}`, 300) };
+    }
+  }
+
+  /** @param {string} agentId @param {string} pendingId */
+  _settlePending(agentId, pendingId) {
+    const next = this.registry.pendingFor(agentId).filter((entry) => entry.id !== pendingId);
+    this.registry.setPending(agentId, next);
+    const agent = this.registry.get(agentId);
+    if (agent && next.length === 0 && String(agent.status).startsWith('waiting_')) {
+      this.registry.patch(agentId, { status: 'running', capabilities: { ...agent.capabilities, cancel: true } });
+    }
+  }
+}
+
+/** @param {Array<object>} items @returns {string} metadata-only signature for log throttling */
+function signatureOfList(items) {
+  return `${items.length}:${items.filter((item) => item.running === true).length}`;
+}
+
+/**
+ * @param {string[]} argv
+ * @returns {Record<string, string|boolean>}
+ */
+function parseArgs(argv) {
+  const args = {};
+  for (let index = 0; index < argv.length; index += 1) {
+    const token = argv[index];
+    if (!token.startsWith('--')) {
+      args._ = [...(Array.isArray(args._) ? args._ : []), token];
+      continue;
+    }
+    const body = token.slice(2);
+    const equalsAt = body.indexOf('=');
+    if (equalsAt >= 0) {
+      args[camel(body.slice(0, equalsAt))] = body.slice(equalsAt + 1);
+      continue;
+    }
+    const next = argv[index + 1];
+    if (next !== undefined && !next.startsWith('--')) {
+      args[camel(body)] = next;
+      index += 1;
+    } else {
+      args[camel(body)] = true;
+    }
+  }
+  return args;
+}
+
+function camel(key) {
+  return key.replace(/-([a-z0-9])/g, (_, char) => char.toUpperCase());
+}
+
+const HELP = `PICO Spatial Bridge ${SERVER_VERSION} — PC daemon for the headset agent cockpit.
+
+Usage:
+  node src/index.js [options]
+
+Options:
+  --mode <live|demo>        live = connect to DSH (default), demo = scripted mock agents
+  --host <ip>               bind address (default 127.0.0.1; use 0.0.0.0 only for the emulator)
+  --port <port>             WS/HTTP port (default 8765)
+  --token <dev-token>       dev token required by ws://<host>:<port>/ws?token=... (default dev-token)
+  --dsh-url <url>           DSH Web base URL (default http://127.0.0.1:10039)
+  --dsh-token <token|url>   DSH launch token or launch URL; exchanged for the owner cookie first
+  --launch-token <token>    alias of --dsh-token
+  --credentials <path>      DSH credentials YAML (default ~/.dsh/.credentials.yaml)
+  --poll-ms <ms>            live session/list poll interval (default 10000)
+  --account-poll-ms <ms>    live account poll interval (default 60000)
+  --events-max-attempts <n> max consecutive $events reconnect attempts before giving up (default 50)
+  --snapshot-ms <ms>        periodic full snapshot broadcast (default 30000; 0 = connect-only snapshots)
+  --max-agents <n>          max agents per snapshot (default 0 = all; >0 caps snapshots and may drop older rows)
+  --merge-ms <ms>           per-agent event coalescing window (default 100)
+  --step-ms <ms>            demo script step interval (default 4000)
+  --default-cwd <dir>       new_task session cwd (default %TEMP%\\agent-cockpit-test)
+  --agent-preset <name>     new_task agent preset (default minimal)
+  --help                    print this help
+
+Security:
+  The DSH owner cookie and launch token stay in memory and are never printed or persisted.
+  This spike transport is plaintext WS and must stay on loopback / a trusted local network.
+`;
+
+async function main() {
+  const args = parseArgs(process.argv.slice(2));
+  if (args.help) {
+    process.stdout.write(HELP);
+    return;
+  }
+  const mode = String(args.mode ?? 'live');
+  if (mode !== 'live' && mode !== 'demo') {
+    log(`invalid --mode ${mode} (expected live|demo)`);
+    process.exitCode = 2;
+    return;
+  }
+  const host = String(args.host ?? '127.0.0.1');
+  const port = Number.parseInt(String(args.port ?? 8765), 10);
+  if (!Number.isInteger(port) || port < 1 || port > 65535) {
+    log('invalid --port');
+    process.exitCode = 2;
+    return;
+  }
+  const tokenArg = args.token ?? args.devToken ?? 'dev-token';
+  const token = typeof tokenArg === 'string' && tokenArg.length > 0 ? tokenArg : 'dev-token';
+  if (mode === 'demo' && (args.dshToken || args.launchToken)) log('[demo] --dsh-token ignored in demo mode');
+  const options = {
+    host,
+    port,
+    token,
+    mode,
+    pollMs: Math.max(1_000, numberArg(args.pollMs, LIVE_POLL_MS)),
+    accountPollMs: Math.max(5_000, numberArg(args.accountPollMs, ACCOUNT_POLL_MS)),
+    eventsMaxAttempts: Math.max(1, numberArg(args.eventsMaxAttempts, EVENT_MAX_ATTEMPTS)),
+    snapshotMs: numberArg(args.snapshotMs, SNAPSHOT_MS),
+    maxAgents: numberArg(args.maxAgents, MAX_AGENTS),
+    mergeMs: Math.max(10, numberArg(args.mergeMs, MERGE_MS)),
+    stepMs: Math.max(500, numberArg(args.stepMs, DEMO_STEP_MS)),
+    dshUrl: String(args.dshUrl ?? 'http://127.0.0.1:10039'),
+    dshToken: typeof (args.dshToken ?? args.launchToken) === 'string' ? (args.dshToken ?? args.launchToken) : undefined,
+    credentialsPath: typeof args.credentials === 'string' ? args.credentials : defaultCredentialsPath(),
+    defaultCwd: String(args.defaultCwd ?? path.join(os.tmpdir(), 'agent-cockpit-test')),
+    agentPreset: String(args.agentPreset ?? DEFAULT_PRESET),
+  };
+
+  let engine;
+  if (mode === 'demo') {
+    engine = new MockEngine({ stepMs: options.stepMs, log });
+    await engine.start();
+  } else {
+    engine = new LiveEngine(options);
+    try {
+      await engine.start();
+    } catch (error) {
+      if (error instanceof AuthError) {
+        log(`[auth] ${error.message}`);
+        log('[auth] hint: start DSH with its web entry and pass --dsh-token "<launch url>", or run where ~/.dsh/.credentials.yaml exists');
+      } else {
+        log(`[live] startup failed: ${error?.message ?? error}`);
+      }
+      process.exitCode = 1;
+      return;
+    }
+  }
+
+  const server = new BridgeServer({
+    host: options.host,
+    port: options.port,
+    token: options.token,
+    engine,
+    snapshotMs: options.snapshotMs,
+    log,
+  });
+  try {
+    await server.start();
+  } catch (error) {
+    log(`[server] failed to listen on ${options.host}:${options.port} (${error?.code ?? error?.message}); is another bridge running?`);
+    await engine.stop();
+    process.exitCode = 1;
+    return;
+  }
+
+  const health = engine.getHealth();
+  const wsUrl = `ws://${displayHost(options.host)}:${options.port}/ws?token=${token}`;
+  const httpUrl = `http://${displayHost(options.host)}:${options.port}/health`;
+  const lanLines = options.host === '0.0.0.0'
+    ? lanAddresses().map((address) => `  LAN       : ws://${address}:${options.port}/ws?token=${token}  (dev only, trusted network)`)
+    : [];
+  process.stdout.write(
+    [
+      '',
+      '================ PICO Spatial Bridge ================',
+      `  mode      : ${mode}`,
+      `  WS        : ${wsUrl}`,
+      `  health    : ${httpUrl}`,
+      `  protocol  : ${PROTOCOL_VERSION} (Spatial Bridge v0)`,
+      mode === 'live'
+        ? `  DSH       : ${normalizeDshUrl(options.dshUrl).baseUrl} — ${health.connected ? 'connected' : 'disconnected'}, version ${health.version}`
+        : `  demo      : ${engine.registry.size} mock agents, step ${options.stepMs}ms`,
+      mode === 'live'
+        ? `  events    : ${health.events?.connected ? 'connected' : health.events?.exhausted ? 'exhausted (see /health)' : 'connecting…'}`
+        : `  events    : n/a (demo has no DSH event stream)`,
+      `  host bind : ${options.host}${options.host === '0.0.0.0' ? '  (LAN visible: dev use only)' : ''}`,
+      `  emulator  : from the Android emulator use 10.0.2.2:${options.port}${options.host === '0.0.0.0' ? '' : ' (or start with --host 0.0.0.0)'}`,
+      ...lanLines,
+      '  notes     : dev token + plaintext WS; owner cookie kept in memory only',
+      '=====================================================',
+      '',
+    ].join('\n'),
+  );
+
+  let stopping = false;
+  const shutdown = async (signal) => {
+    if (stopping) return;
+    stopping = true;
+    log(`[main] ${signal} received, shutting down`);
+    await server.stop();
+    await engine.stop();
+    process.exitCode = 0;
+  };
+  process.on('SIGINT', () => void shutdown('SIGINT'));
+  process.on('SIGTERM', () => void shutdown('SIGTERM'));
+}
+
+function numberArg(value, fallback) {
+  if (value === undefined || value === true) return fallback;
+  const number = Number(value);
+  return Number.isFinite(number) && number >= 0 ? Math.trunc(number) : fallback;
+}
+
+function displayHost(host) {
+  if (host === '0.0.0.0' || host === '::') return '127.0.0.1';
+  return host;
+}
+
+/** @returns {string[]} non-internal IPv4 addresses for real-device pairing hints */
+function lanAddresses() {
+  const addresses = [];
+  for (const entries of Object.values(os.networkInterfaces())) {
+    for (const entry of entries ?? []) {
+      if (entry?.family === 'IPv4' && entry.internal === false) addresses.push(entry.address);
+    }
+  }
+  return addresses.slice(0, 3);
+}
+
+main().catch((error) => {
+  log(`[main] fatal: ${error?.message ?? error}`);
+  process.exitCode = 1;
+});

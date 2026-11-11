@@ -1,0 +1,314 @@
+package com.pico.spacedemo.content
+
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ColumnScope
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.runtime.Composable
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import com.pico.spacedemo.data.Agent
+import com.pico.spacedemo.data.AgentStatus
+import com.pico.spacedemo.data.ConnectionStatus
+import com.pico.spatial.ui.design.LinearProgressIndicator
+import com.pico.spatial.ui.design.PicoTheme
+import com.pico.spatial.ui.design.Text
+import java.text.SimpleDateFormat
+import java.util.Date
+import java.util.Locale
+
+/** 卡片圆角。 */
+private val CardShape = RoundedCornerShape(16.dp)
+
+// region 颜色 / 标签
+
+internal fun statusColor(status: AgentStatus): Color = when (status) {
+    AgentStatus.RUNNING -> Color(0xFF2F6BFF)
+    AgentStatus.WAITING_APPROVAL -> Color(0xFFB26A00)
+    AgentStatus.WAITING_ANSWER -> Color(0xFF8A4DDB)
+    AgentStatus.DONE -> Color(0xFF1F8A4C)
+    AgentStatus.ERROR -> Color(0xFFD93025)
+    AgentStatus.IDLE -> Color(0xFF6B7280)
+    AgentStatus.UNAVAILABLE -> Color(0xFF8A6D3B)
+}
+
+internal fun connectionColor(status: ConnectionStatus): Color = when (status) {
+    ConnectionStatus.CONNECTED -> Color(0xFF1F8A4C)
+    ConnectionStatus.CONNECTING -> Color(0xFF2F6BFF)
+    ConnectionStatus.DEMO -> Color(0xFFB26A00)
+    ConnectionStatus.ERROR -> Color(0xFFD93025)
+}
+
+@Composable
+internal fun Pill(text: String, color: Color, modifier: Modifier = Modifier) {
+    Row(
+        modifier = modifier
+            .clip(RoundedCornerShape(50))
+            .background(color.copy(alpha = 0.12f))
+            .padding(horizontal = 10.dp, vertical = 4.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(6.dp),
+    ) {
+        Box(Modifier.size(7.dp).clip(CircleShape).background(color))
+        Text(text = text, color = color, style = PicoTheme.typography.labelSmall)
+    }
+}
+
+@Composable
+internal fun StatusPill(status: AgentStatus, modifier: Modifier = Modifier) {
+    Pill(text = status.label, color = statusColor(status), modifier = modifier)
+}
+
+@Composable
+internal fun ConnectionPill(status: ConnectionStatus, modifier: Modifier = Modifier) {
+    Pill(text = status.label, color = connectionColor(status), modifier = modifier)
+}
+
+/** 看板筛选胶囊：活跃 / 全部 / 需迁移。 */
+@Composable
+internal fun FilterChip(
+    text: String,
+    selected: Boolean,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val shape = RoundedCornerShape(50)
+    val contentColor =
+        if (selected) PicoTheme.colorScheme.labelPrimary else PicoTheme.colorScheme.labelSecondary
+    val lineColor =
+        if (selected) PicoTheme.colorScheme.labelPrimary else PicoTheme.colorScheme.dividerLine
+    Row(
+        modifier = modifier
+            .clip(shape)
+            .background(
+                if (selected) PicoTheme.colorScheme.fillTertiary
+                else PicoTheme.colorScheme.fillSecondary,
+            )
+            .border(if (selected) 1.5.dp else 1.dp, lineColor, shape)
+            .clickable(onClick = onClick)
+            .padding(horizontal = 14.dp, vertical = 7.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Text(
+            text = text,
+            color = contentColor,
+            style = PicoTheme.typography.labelSmall,
+        )
+    }
+}
+
+// endregion
+
+// region 通用布局
+
+@Composable
+internal fun SurfaceCard(
+    modifier: Modifier = Modifier,
+    content: @Composable ColumnScope.() -> Unit,
+) {
+    Column(
+        modifier = modifier
+            .fillMaxWidth()
+            .clip(CardShape)
+            .background(PicoTheme.colorScheme.fillSecondary)
+            .border(1.dp, PicoTheme.colorScheme.dividerLine, CardShape)
+            .padding(16.dp),
+        verticalArrangement = Arrangement.spacedBy(8.dp),
+        content = content,
+    )
+}
+
+@Composable
+internal fun SectionTitle(text: String) {
+    Text(
+        text = text,
+        color = PicoTheme.colorScheme.labelPrimary,
+        style = PicoTheme.typography.titleMedium,
+    )
+}
+
+@Composable
+internal fun InfoRow(
+    label: String,
+    value: String,
+    valueColor: Color = PicoTheme.colorScheme.labelPrimary,
+) {
+    Row(
+        modifier = Modifier.fillMaxWidth(),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Text(
+            text = label,
+            color = PicoTheme.colorScheme.labelSecondary,
+            style = PicoTheme.typography.bodySmall,
+        )
+        Spacer(Modifier.size(12.dp))
+        Text(
+            text = value,
+            modifier = Modifier.weight(1f),
+            color = valueColor,
+            style = PicoTheme.typography.bodySmall,
+            textAlign = TextAlign.End,
+            maxLines = 2,
+            overflow = TextOverflow.Ellipsis,
+        )
+    }
+}
+
+@Composable
+internal fun EmptyCard(text: String) {
+    SurfaceCard {
+        Text(
+            text = text,
+            color = PicoTheme.colorScheme.labelSecondary,
+            style = PicoTheme.typography.bodyMedium,
+        )
+    }
+}
+
+// endregion
+
+// region Agent 卡片
+
+@Composable
+internal fun AgentCard(
+    agent: Agent,
+    selected: Boolean,
+    onClick: () -> Unit,
+) {
+    val borderColor =
+        if (selected) PicoTheme.colorScheme.labelPrimary else PicoTheme.colorScheme.dividerLine
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clip(CardShape)
+            .background(
+                if (selected) PicoTheme.colorScheme.fillTertiary
+                else PicoTheme.colorScheme.fillSecondary,
+            )
+            .border(if (selected) 2.dp else 1.dp, borderColor, CardShape)
+            .clickable(onClick = onClick)
+            .padding(16.dp),
+        verticalArrangement = Arrangement.spacedBy(8.dp),
+    ) {
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            Text(
+                text = agent.title.ifBlank { "未命名 Agent" },
+                modifier = Modifier.weight(1f),
+                color = PicoTheme.colorScheme.labelPrimary,
+                style = PicoTheme.typography.titleMedium,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+            if (agent.pending.isNotEmpty()) {
+                Pill(
+                    text = "待办 ${agent.pending.size}",
+                    color = statusColor(AgentStatus.WAITING_APPROVAL),
+                )
+            }
+            StatusPill(agent.status)
+        }
+
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(6.dp),
+        ) {
+            Text(
+                text = agent.sourceLabel,
+                color = PicoTheme.colorScheme.labelSecondary,
+                style = PicoTheme.typography.bodySmall,
+            )
+            Text(
+                text = "·",
+                color = PicoTheme.colorScheme.labelTertiary,
+                style = PicoTheme.typography.bodySmall,
+            )
+            Text(
+                text = agent.cwd ?: "未提供工作目录",
+                modifier = Modifier.weight(1f),
+                color = PicoTheme.colorScheme.labelTertiary,
+                style = PicoTheme.typography.bodySmall,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+        }
+
+        if (agent.status.isUnavailable) {
+            Text(
+                text = agent.unavailableReason ?: "该会话由旧版 DSH 创建，需迁移后才能读取",
+                color = PicoTheme.colorScheme.labelTertiary,
+                style = PicoTheme.typography.bodySmall,
+                maxLines = 2,
+                overflow = TextOverflow.Ellipsis,
+            )
+        }
+
+        agent.currentTask?.let { task ->
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Text(
+                    text = task.title.ifBlank { "暂无任务" },
+                    modifier = Modifier.weight(1f),
+                    color = PicoTheme.colorScheme.labelSecondary,
+                    style = PicoTheme.typography.bodySmall,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+                Text(
+                    text = "${(task.progress * 100).toInt()}%",
+                    color = PicoTheme.colorScheme.labelSecondary,
+                    style = PicoTheme.typography.bodySmall,
+                )
+            }
+            LinearProgressIndicator(
+                progress = { task.progress },
+                modifier = Modifier.fillMaxWidth(),
+            )
+        }
+
+        agent.lastOutput?.text?.takeIf { it.isNotBlank() }?.let { output ->
+            Text(
+                text = markdownToPlain(output).take(160),
+                color = PicoTheme.colorScheme.labelTertiary,
+                style = PicoTheme.typography.bodySmall,
+                maxLines = 2,
+                overflow = TextOverflow.Ellipsis,
+            )
+        }
+    }
+}
+
+// endregion
+
+// region 格式化
+
+internal fun formatClock(at: Long): String =
+    if (at <= 0L) "—"
+    else SimpleDateFormat("HH:mm:ss", Locale.getDefault()).format(Date(at))
+
+internal fun formatTokens(value: Long): String = String.format(Locale.US, "%,d", value)
+
+internal fun formatMoney(value: Double): String = String.format(Locale.US, "%.2f", value)
+
+/** 成本展示：未提供计价（<=0）时不伪造成 ¥0.00。 */
+internal fun formatCost(value: Double): String =
+    if (value <= 0.0) "—（未计价）" else "¥${formatMoney(value)}"
+
+// endregion

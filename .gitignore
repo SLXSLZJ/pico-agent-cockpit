@@ -1,0 +1,44 @@
+# Gradle files
+.gradle/
+build/
+
+# Local configuration file (sdk path, etc)
+local.properties
+
+# Log/OS Files
+*.log
+.DS_Store
+
+# Android Studio generated files and folders
+captures/
+.externalNativeBuild/
+.cxx/
+*.apk
+output.json
+
+# IntelliJ
+*.iml
+.idea/
+misc.xml
+deploymentTargetDropDown.xml
+render.experimental.xml
+
+# Keystore files
+*.jks
+*.keystore
+
+# Google Services (e.g. APIs or Firebase)
+google-services.json
+
+# Android Profiling
+*.hprof
+
+# ---- 项目内补充（Agent 驾驶舱） ----
+# 机器相关 / 内部调研资料（含本机路径与鉴权细节，不进仓库）
+local.properties
+docs/research/dsh-bridge-internal-report.md
+# 大体积媒体文件（截图/录屏留在本地，提交材料单独上传）
+docs/screenshots/
+# Kotlin/Gradle 辅助目录
+.kotlin/
+*.mp4

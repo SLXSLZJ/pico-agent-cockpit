@@ -1,0 +1,50 @@
+# Agent 驾驶舱（PICO Space Program 2026 · PICO Spatial 赛道）
+
+头显里的「AI 同事座舱」：把电脑上多个 AI Agent（DSH / Claude Code / Codex）的状态、待办、产出、账户额度变成周围的空间化面板；凝视+捏合审批、快捷指令/语音下命令，**不串流桌面**。
+
+> 参赛方向最终以 `docs/research/agent-cockpit-feasibility.md` 为准；当前处于 MVP 第一周。
+
+## 结构
+
+```
+app/       PICO Spatial 头显应用（Kotlin + Compose + SpatialUI）
+bridge/    PC 桥 daemon（Node ESM）：DSH Web API + WS、Mock 演示、Claude/Codex 只读适配
+docs/      协议、Spike 报告、技术调研、截图
+scripts/   本地验证脚本
+```
+
+## 快速开始
+
+```powershell
+# 1) 启动模拟器（PICO OS 6）
+pico-cli emulator start --avd Pico_Emulator_6_1
+
+# 2) 启动 PC 桥（live：连本机 DSH 10039；demo：内置 3 个 mock Agent）
+cd bridge
+node src/index.js --mode live  --host 127.0.0.1 --port 8765 --token dev-token --dsh-url http://127.0.0.1:10039
+# 或
+node src/index.js --mode demo --host 127.0.0.1 --port 8765 --token dev-token
+
+# 3) 构建并安装 App
+$env:ANDROID_HOME = "$env:LOCALAPPDATA\Android\Sdk"
+cd ..\app\..
+.\gradlew.bat :app:assembleDebug --no-daemon
+pico-cli app install app\build\outputs\apk\debug\app-debug.apk --replace
+pico-cli app launch com.pico.spacedemo
+```
+
+- App 通过 `ws://10.0.2.2:8765/ws?token=dev-token` 连接桥（模拟器内 10.0.2.2 = 宿主机 loopback；真机改 `BridgeConfig.HOST` 为 PC 局域网 IP）。
+- 无桥时 10 秒后自动进入内置 Demo 模式，评审无需 PC 也能体验。
+
+## 文档
+
+- 协议：[docs/spatial-bridge-protocol.md](docs/spatial-bridge-protocol.md)
+- Spike 报告：[docs/spike-report.md](docs/spike-report.md)
+- 技术评估：[docs/research/agent-cockpit-feasibility.md](docs/research/agent-cockpit-feasibility.md)
+- 环境记录：[docs/environment.md](docs/environment.md)
+
+## 安全
+
+- 桥只监听本机/可信网段；DSH owner cookie 只留在桥进程内，绝不发送到头显；
+- 头显只持有设备 token；账户信息只显示脱敏字段；
+- 当前为 Spike/MVP 阶段：明文 WS + 固定 dev token，上线前替换为 wss + 配对 token。
