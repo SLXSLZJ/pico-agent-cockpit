@@ -11,6 +11,10 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.style.TextOverflow
@@ -28,6 +32,7 @@ import com.pico.spatial.ui.design.Divider
 import com.pico.spatial.ui.design.LinearProgressIndicator
 import com.pico.spatial.ui.design.PicoTheme
 import com.pico.spatial.ui.design.Text
+import com.pico.spatial.ui.design.TextField
 import com.pico.spatial.ui.platform.containers.LocalSpatialNavigator
 import org.json.JSONObject
 
@@ -126,6 +131,9 @@ fun AgentDetailPage() {
             }
 
             AgentActionRow(agent)
+
+            // 头显端直接撰写并发送指令（send_message）；只读来源禁用。
+            ComposerCard(agent)
 
             // 最近输出信息量最大：占满主区域、完整渲染（不截断、不折行压缩）。
             AgentOutputCard(agent)
@@ -345,6 +353,70 @@ private fun AgentActionRow(agent: Agent) {
         Button(onClick = { navigator.openWindowContainer("Settings") }) {
             Text("设置")
         }
+    }
+}
+
+@Composable
+private fun ComposerCard(agent: Agent) {
+    val canSend = agent.capabilities.send
+    var text by remember(agent.id) { mutableStateOf("") }
+
+    fun send() {
+        val trimmed = text.trim()
+        if (trimmed.isEmpty() || !canSend) return
+        BridgeClient.sendAction(
+            action = "send_message",
+            agentId = agent.id,
+            payload = JSONObject().put("text", trimmed),
+        )
+        text = ""
+        AppStore.showToast("info", "指令已发送")
+    }
+
+    // 开发/验收辅助：无手势环境下自动发一条，验证演示模式/真桥的动作链路。
+    LaunchedEffect(agent.id) {
+        val debugText = BridgeConfig.consumeDebugAutoSend() ?: return@LaunchedEffect
+        if (canSend) {
+            BridgeClient.sendAction(
+                action = "send_message",
+                agentId = agent.id,
+                payload = JSONObject().put("text", debugText),
+            )
+            AppStore.showToast("info", "指令已发送")
+        }
+    }
+
+    SurfaceCard {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(10.dp),
+        ) {
+            TextField(
+                value = text,
+                onValueChange = { text = it.take(500) },
+                modifier = Modifier.weight(1f),
+                placeholder = {
+                    Text(if (canSend) "给 Agent 发送指令，例如：继续 / 修复这个测试" else "只读来源，不能发送")
+                },
+                singleLine = true,
+                enabled = canSend,
+            )
+            Button(onClick = { send() }, enabled = canSend && text.isNotBlank()) {
+                Text("发送")
+            }
+        }
+        Text(
+            text = if (canSend) {
+                "发送后结果显示在下方「最近输出」（${text.length}/500）"
+            } else {
+                "Claude Code / Codex 为只读来源；请在看板切回 DSH 会话再发送。"
+            },
+            color = PicoTheme.colorScheme.labelTertiary,
+            style = PicoTheme.typography.bodySmall,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+        )
     }
 }
 

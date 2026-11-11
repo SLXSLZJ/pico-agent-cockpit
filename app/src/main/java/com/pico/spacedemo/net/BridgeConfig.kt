@@ -177,4 +177,14 @@ object BridgeConfig {
         stored.edit()?.remove("debug_auto_pair_pin")?.apply()
         return pin
     }
+
+    /** 开发/验收辅助：预置 `debug_auto_send_text` 时，详情页自动发送一条指令（读取一次后清除）。 */
+    @Synchronized
+    fun consumeDebugAutoSend(): String? {
+        val stored = prefs ?: return null
+        val text = stored.getString("debug_auto_send_text", null)?.trim()
+        if (text.isNullOrEmpty()) return null
+        stored.edit()?.remove("debug_auto_send_text")?.apply()
+        return text
+    }
 }
