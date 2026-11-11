@@ -287,7 +287,7 @@ private fun AgentUsageCard(agent: Agent) {
                     "暂无数据"
                 },
             )
-            InfoRow(label = "成本", value = formatCost(usage.cost))
+            InfoRow(label = "成本（会话累计估算）", value = formatCost(usage.cost))
         }
     }
 }

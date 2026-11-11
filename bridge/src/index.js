@@ -37,6 +37,24 @@ const DEFAULT_PRESET = 'minimal';
 const EVENT_MAX_ATTEMPTS = 50;
 const READ_ONLY_SOURCE_PREFIXES = ['claude-code:', 'codex:'];
 
+/**
+ * DeepSeek 官方价格（2026-11，单位：元 / 百万 tokens；空闲时段为高峰价的一半）。
+ * 来源：https://api-docs.deepseek.com/zh-cn/quick_start/pricing/
+ */
+const DEFAULT_COST_MODEL = 'deepseek-v4-pro';
+const PRICING = {
+  'deepseek-v4-pro': {
+    hit: { idle: 0.15, peak: 0.30 },
+    miss: { idle: 4.5, peak: 9.0 },
+    output: { idle: 13.5, peak: 27.0 },
+  },
+  'deepseek-flash': {
+    hit: { idle: 0.02, peak: 0.04 },
+    miss: { idle: 1.0, peak: 2.0 },
+    output: { idle: 4.0, peak: 8.0 },
+  },
+};
+
 /** @param {string} value @returns {string[]|null} */
 function parseSources(value) {
   const valid = ['dsh', 'claude', 'codex'];
@@ -86,6 +104,8 @@ class LiveEngine {
     this.startedAt = Date.now();
     this.defaultCwd = options.defaultCwd;
     this.agentPreset = options.agentPreset;
+    this.costModel = options.costModel || process.env.PICO_COST_MODEL || DEFAULT_COST_MODEL;
+    this.costTierOverride = options.costTier || process.env.PICO_COST_TIER || 'auto';
     this.maxAgents = options.maxAgents;
     this.sources = Array.isArray(options.sources) && options.sources.length > 0 ? options.sources : ['dsh'];
     this._fileSources = new Map();
@@ -336,6 +356,11 @@ class LiveEngine {
         });
       });
       agents = sortAgents(agents);
+      for (const agent of agents) {
+        if (agent.source !== 'dsh' || !agent.usage) continue;
+        const cost = this._computeCost(agent.usage);
+        if (cost != null) agent.usage = { ...agent.usage, cost };
+      }
       const mapped = this.maxAgents > 0 ? agents.slice(0, this.maxAgents) : agents;
       await this._enrichOutputs(mapped);
       await this._enrichContext(mapped);
@@ -499,20 +524,53 @@ class LiveEngine {
     }
   }
 
+  /** @returns {'idle'|'peak'} 官方计费时段（北京时间工作日 9-12、14-18 为高峰） */
+  _costTier(now = Date.now()) {
+    if (this.costTierOverride === 'peak' || this.costTierOverride === 'idle') return this.costTierOverride;
+    const beijing = new Date(now + 8 * 3_600_000);
+    const day = beijing.getUTCDay();
+    const hour = beijing.getUTCHours() + beijing.getUTCMinutes() / 60;
+    const weekday = day >= 1 && day <= 5;
+    const peak = weekday && ((hour >= 9 && hour < 12) || (hour >= 14 && hour < 18));
+    return peak ? 'peak' : 'idle';
+  }
+
+  /** @returns {{hit:object,miss:object,output:object}} */
+  _pricing() {
+    return PRICING[this.costModel] ?? PRICING[DEFAULT_COST_MODEL];
+  }
+
+  /**
+   * Token-priced cost estimate for one usage block.
+   * @param {{inputTokens?:number,outputTokens?:number,cacheReadTokens?:number}} usage
+   * @returns {number|null}
+   */
+  _computeCost(usage) {
+    if (!usage) return null;
+    const pricing = this._pricing();
+    const tier = this._costTier();
+    const hit = Number(usage.cacheReadTokens) || 0;
+    const miss = Number(usage.inputTokens) || 0;
+    const output = Number(usage.outputTokens) || 0;
+    const cost =
+      (hit / 1_000_000) * pricing.hit[tier] +
+      (miss / 1_000_000) * pricing.miss[tier] +
+      (output / 1_000_000) * pricing.output[tier];
+    return Number(cost.toFixed(4));
+  }
+
   /**
    * Estimate today's spend from the CNY wallet delta.
    *
-   * DSH exposes no per-turn price model, so this is explicitly an estimate:
-   * baseline = the first CNY balance observed after the local day starts (or after the bridge
-   * starts), estimate = max(0, baseline - current balance). A top-up can make the estimate
-   * understate spend; the UI labels it as approximate.
+   * Kept as a secondary cross-check; the primary cost comes from token pricing
+   * (`_computeCost`) because DSH exposes no per-turn billing.
    * @param {Array<{currency?:string,amount?:number}>} balance
    */
   _costEstimate(balance) {
     const cny = Array.isArray(balance) ? balance.find((wallet) => wallet?.currency === 'CNY') : null;
     const current = Number(cny?.amount);
     if (!Number.isFinite(current)) {
-      return { cost: null, costAvailable: false, costEstimate: null, costSource: 'balance-delta', costNote: 'DSH 未返回人民币余额，无法估算' };
+      return { balanceEstimate: null, balanceEstimateSource: 'balance-delta', balanceEstimateNote: 'DSH 未返回人民币余额' };
     }
     const dayKey = this._localDayKey();
     let state = this._readAccountState();
@@ -521,11 +579,9 @@ class LiveEngine {
       this._writeAccountState(state);
     }
     return {
-      cost: null,
-      costAvailable: false,
-      costEstimate: Math.max(0, Number((Number(state.startBalance) - current).toFixed(2))),
-      costSource: 'balance-delta',
-      costNote: '估算：今日首次观测余额 − 当前余额（桥重启后重新起算，不含桥启动前消费）',
+      balanceEstimate: Math.max(0, Number((Number(state.startBalance) - current).toFixed(2))),
+      balanceEstimateSource: 'balance-delta',
+      balanceEstimateNote: '余额差额交叉校验：今日首次观测余额 − 当前余额（桥重启后重新起算）',
     };
   }
 
@@ -586,13 +642,18 @@ class LiveEngine {
       cacheReadTokens += Number(usage.cacheReadTokens) || 0;
       sessions += 1;
     }
+    const cost = this._computeCost({ inputTokens, outputTokens, cacheReadTokens });
+    const tier = this._costTier();
     return {
       inputTokens: Math.trunc(inputTokens),
       outputTokens: Math.trunc(outputTokens),
       cacheReadTokens: Math.trunc(cacheReadTokens),
       sessions,
-      cost: null,
-      costAvailable: false,
+      cost,
+      costAvailable: cost != null,
+      costSource: 'token-pricing',
+      costNote: `按 DeepSeek 官方 token 价估算（${tier === 'peak' ? '高峰' : '空闲'}时段，模型 ${this.costModel}；` +
+        '会话累计口径，可能高于今日实际；节假日未细分）',
       approximate: true,
       basis: 'session/list tokenUsage summed for sessions with updatedAt >= local midnight; tokenUsage is per-session cumulative',
       timezone: Intl.DateTimeFormat().resolvedOptions().timeZone ?? 'local',

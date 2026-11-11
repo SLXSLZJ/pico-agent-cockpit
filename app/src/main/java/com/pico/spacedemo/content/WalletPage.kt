@@ -107,7 +107,7 @@ fun WalletPage() {
                     style = PicoTheme.typography.titleMedium,
                 )
                 Text(
-                    text = "今日花费 $costText",
+                    text = "今日花费（估算） $costText",
                     color = PicoTheme.colorScheme.labelTertiary,
                     style = PicoTheme.typography.bodySmall,
                 )
@@ -116,6 +116,15 @@ fun WalletPage() {
                     color = PicoTheme.colorScheme.labelTertiary,
                     style = PicoTheme.typography.bodySmall,
                 )
+                usageToday?.costNote?.let { note ->
+                    Text(
+                        text = note,
+                        color = PicoTheme.colorScheme.labelTertiary,
+                        style = PicoTheme.typography.bodySmall,
+                        maxLines = 2,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                }
             }
 
             SurfaceCard(modifier = Modifier.weight(1f)) {
