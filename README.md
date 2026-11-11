@@ -19,9 +19,9 @@ scripts/   本地验证脚本
 # 1) 启动模拟器（PICO OS 6）
 pico-cli emulator start --avd Pico_Emulator_6_1
 
-# 2) 启动 PC 桥（live：连本机 DSH 10039；demo：内置 3 个 mock Agent）
+# 2) 启动 PC 桥（live：连本机 DSH 10039，可叠加 Claude Code / Codex 只读源；demo：内置 3 个 mock Agent）
 cd bridge
-node src/index.js --mode live  --host 127.0.0.1 --port 8765 --token dev-token --dsh-url http://127.0.0.1:10039
+node src/index.js --mode live --sources dsh,claude,codex --host 127.0.0.1 --port 8765 --token dev-token --dsh-url http://127.0.0.1:10039
 # 或
 node src/index.js --mode demo --host 127.0.0.1 --port 8765 --token dev-token
 

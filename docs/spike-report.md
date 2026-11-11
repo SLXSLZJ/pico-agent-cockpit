@@ -83,6 +83,23 @@ pico-cli capture screenshot -o docs\screenshots\shot.png --replace
 - 账户语义：`usageToday` 按本地时区（Etc/GMT-8）聚合今日会话 token；`cost:null, costAvailable:false, approximate:true`，不再用 0 冒充已计价。
 - 修复 README 中旧状态映射（`migration-required` → `unavailable`，非 `error`）。
 
+## 8. MVP 第二周进展（2026-11-11 19:10）
+
+**桥：多 Agent 只读适配（已验证）**
+- `--sources dsh,claude,codex`：三源合并快照 **278 个 Agent = DSH 220 + Claude Code 19 + Codex 39**。
+- `/health.sources`：`dsh{count:220,connected:true}`、`claude{count:19}`、`codex{count:39}`，`degraded=false`。
+- 1.5s 轮询差分推送 `agent.updated` / `agent.removed`；Claude/Codex 为只读（capabilities 全 false，动作返回 ok:false）。
+- DSH 凭据缺失时文件源仍可工作（只剩 19 个 Claude agent + degraded=true）；坏文件只记 `lastError`，进程不崩。
+- 限制：只读源无 pending/currentTask；状态最多滞后 1.5s；Claude 元数据仅覆盖部分会话；Codex `.zst` 需 Node ≥22.15/24；usage 为累计 token，无 cost。
+
+**App：第二周体验（已验证构建/安装）**
+- 连接设置窗（`Settings`，720×560）：Host/Port/Token + 保存并重连（SharedPreferences 持久化）。
+- 动作 feedback：action.result toast + 成功后自动 refresh；详情页保留「上次动作」。
+- DEMO 模式顶部提示卡；演示循环覆盖 运行中→待批准→已完成（Markdown）→空闲，刷新可重置。
+- 输出区切换 Agent 自动滚顶；看板 pending badge；钱包「最近心跳：HH:mm:ss · 心跳正常」；成本仍「—（未计价）」。
+- 实测：多源桥启动后 App 快照 278 个 Agent，看板头部显示「总数 278」，连接状态正常。
+
+
 
 
 
