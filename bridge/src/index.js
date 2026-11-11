@@ -40,8 +40,11 @@ const READ_ONLY_SOURCE_PREFIXES = ['claude-code:', 'codex:'];
 /**
  * DeepSeek 官方价格（2026-11，单位：元 / 百万 tokens；空闲时段为高峰价的一半）。
  * 来源：https://api-docs.deepseek.com/zh-cn/quick_start/pricing/
+ *
+ * 注意：DeepSeek Harness 默认使用 deepseek-flash（V4.1-Flash），不是 pro。
+ * 桥默认按会话 projections 里的实际模型自动选价（PICO_COST_MODEL=auto）。
  */
-const DEFAULT_COST_MODEL = 'deepseek-v4-pro';
+const DEFAULT_COST_MODEL = 'deepseek-flash';
 const PRICING = {
   'deepseek-v4-pro': {
     hit: { idle: 0.15, peak: 0.30 },
@@ -54,6 +57,19 @@ const PRICING = {
     output: { idle: 4.0, peak: 8.0 },
   },
 };
+const MODEL_ALIASES = {
+  'deepseek-flash': 'deepseek-flash',
+  'deepseek-v4-flash': 'deepseek-flash',
+  'deepseek-v4-flash-vision-exp': 'deepseek-flash',
+  'deepseek-v4-pro': 'deepseek-v4-pro',
+  'deepseek-pro': 'deepseek-v4-pro',
+};
+
+/** @param {string} model @returns {string} */
+function normalizeCostModel(model) {
+  const key = String(model ?? '').trim().toLowerCase();
+  return MODEL_ALIASES[key] ?? (PRICING[key] ? key : DEFAULT_COST_MODEL);
+}
 
 /** @param {string} value @returns {string[]|null} */
 function parseSources(value) {
@@ -104,8 +120,9 @@ class LiveEngine {
     this.startedAt = Date.now();
     this.defaultCwd = options.defaultCwd;
     this.agentPreset = options.agentPreset;
-    this.costModel = options.costModel || process.env.PICO_COST_MODEL || DEFAULT_COST_MODEL;
+    this.costModel = options.costModel || process.env.PICO_COST_MODEL || 'auto';
     this.costTierOverride = options.costTier || process.env.PICO_COST_TIER || 'auto';
+    this._modelBySession = new Map();
     this.maxAgents = options.maxAgents;
     this.sources = Array.isArray(options.sources) && options.sources.length > 0 ? options.sources : ['dsh'];
     this._fileSources = new Map();
@@ -356,14 +373,10 @@ class LiveEngine {
         });
       });
       agents = sortAgents(agents);
-      for (const agent of agents) {
-        if (agent.source !== 'dsh' || !agent.usage) continue;
-        const cost = this._computeCost(agent.usage);
-        if (cost != null) agent.usage = { ...agent.usage, cost };
-      }
       const mapped = this.maxAgents > 0 ? agents.slice(0, this.maxAgents) : agents;
       await this._enrichOutputs(mapped);
       await this._enrichContext(mapped);
+      this._applyCosts(mapped);
       this.registry.replaceAll(mapped);
       this._pruneOutputCache(items);
       if (options.initial || this._lastLogSignature !== signatureOfList(items)) {
@@ -466,6 +479,10 @@ class LiveEngine {
       if (result.status !== 'fulfilled') continue;
       const { agent, projections } = result.value;
       if (projections?.kind !== 'sequenced') continue;
+      const sessionId = agent.id.slice('dsh:'.length);
+      const modelSelection = projections?.values?.modelSelection;
+      const model = modelSelection?.next?.model ?? modelSelection?.lastUsed?.model;
+      if (model) this._modelBySession.set(sessionId, normalizeCostModel(model));
       const pressure = projections?.values?.contextPressure;
       if (!pressure) continue;
       const contextUsed = Number(pressure.pressureTokens);
@@ -477,6 +494,25 @@ class LiveEngine {
         contextUsed: Math.max(0, Math.trunc(contextUsed)),
         contextWindow: Math.max(0, Math.trunc(contextWindow)),
       });
+    }
+  }
+
+  /** @param {string} sessionId @returns {string} */
+  _modelForSession(sessionId) {
+    if (this.costModel && this.costModel !== 'auto') return normalizeCostModel(this.costModel);
+    return normalizeCostModel(this._modelBySession.get(String(sessionId)) ?? DEFAULT_COST_MODEL);
+  }
+
+  /**
+   * Attach per-agent estimated cost after context enrichment has revealed each session's model.
+   * @param {Array<object>} agents
+   */
+  _applyCosts(agents) {
+    for (const agent of agents) {
+      if (agent.source !== 'dsh' || !agent.usage) continue;
+      const sessionId = agent.id.slice('dsh:'.length);
+      const cost = this._computeCost(agent.usage, this._modelForSession(sessionId));
+      if (cost != null) agent.usage = { ...agent.usage, cost };
     }
   }
 
@@ -535,19 +571,20 @@ class LiveEngine {
     return peak ? 'peak' : 'idle';
   }
 
-  /** @returns {{hit:object,miss:object,output:object}} */
-  _pricing() {
-    return PRICING[this.costModel] ?? PRICING[DEFAULT_COST_MODEL];
+  /** @param {string} [model] @returns {{hit:object,miss:object,output:object}} */
+  _pricing(model) {
+    return PRICING[normalizeCostModel(model ?? DEFAULT_COST_MODEL)] ?? PRICING[DEFAULT_COST_MODEL];
   }
 
   /**
    * Token-priced cost estimate for one usage block.
    * @param {{inputTokens?:number,outputTokens?:number,cacheReadTokens?:number}} usage
+   * @param {string} [model] actual model id (defaults to the configured cost model)
    * @returns {number|null}
    */
-  _computeCost(usage) {
+  _computeCost(usage, model) {
     if (!usage) return null;
-    const pricing = this._pricing();
+    const pricing = this._pricing(model);
     const tier = this._costTier();
     const hit = Number(usage.cacheReadTokens) || 0;
     const miss = Number(usage.inputTokens) || 0;
@@ -622,8 +659,7 @@ class LiveEngine {
    *
    * Caveat: `tokenUsage` is a per-Session cumulative projection, not a per-day ledger, so a
    * session that started yesterday and is still active contributes its lifetime tokens.
-   * There is no public price model, therefore `cost` is null and `costAvailable` is false —
-   * never 0, which would read as "computed and free".
+   * Cost uses DeepSeek's public token prices, picking each session's actual model when known.
    * @returns {object} approximate usage summary for the current local day
    */
   _usageToday() {
@@ -634,25 +670,34 @@ class LiveEngine {
     let outputTokens = 0;
     let cacheReadTokens = 0;
     let sessions = 0;
+    let cost = 0;
     for (const item of this._lastItems) {
       if ((Number(item.updatedAt) || 0) < since) continue;
       const usage = item.projections?.values?.tokenUsage ?? {};
-      inputTokens += Number(usage.uncachedInputTokens) || 0;
-      outputTokens += Number(usage.outputTokens) || 0;
-      cacheReadTokens += Number(usage.cacheReadTokens) || 0;
+      const sessionUsage = {
+        inputTokens: Number(usage.uncachedInputTokens) || 0,
+        outputTokens: Number(usage.outputTokens) || 0,
+        cacheReadTokens: Number(usage.cacheReadTokens) || 0,
+      };
+      inputTokens += sessionUsage.inputTokens;
+      outputTokens += sessionUsage.outputTokens;
+      cacheReadTokens += sessionUsage.cacheReadTokens;
       sessions += 1;
+      cost += this._computeCost(sessionUsage, this._modelForSession(item.sessionId)) ?? 0;
     }
-    const cost = this._computeCost({ inputTokens, outputTokens, cacheReadTokens });
     const tier = this._costTier();
+    const modelLabel = this.costModel === 'auto'
+      ? '按每个会话实际模型自动选价（当前 DSH 为 deepseek-flash）'
+      : `模型 ${normalizeCostModel(this.costModel)}`;
     return {
       inputTokens: Math.trunc(inputTokens),
       outputTokens: Math.trunc(outputTokens),
       cacheReadTokens: Math.trunc(cacheReadTokens),
       sessions,
-      cost,
-      costAvailable: cost != null,
+      cost: Number(cost.toFixed(4)),
+      costAvailable: true,
       costSource: 'token-pricing',
-      costNote: `按 DeepSeek 官方 token 价估算（${tier === 'peak' ? '高峰' : '空闲'}时段，模型 ${this.costModel}；` +
+      costNote: `按 DeepSeek 官方 token 价估算（${tier === 'peak' ? '高峰' : '空闲'}时段；${modelLabel}；` +
         '会话累计口径，可能高于今日实际；节假日未细分）',
       approximate: true,
       basis: 'session/list tokenUsage summed for sessions with updatedAt >= local midnight; tokenUsage is per-session cumulative',
