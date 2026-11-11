@@ -10,6 +10,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -20,6 +21,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.pico.spacedemo.data.AppStore
+import com.pico.spacedemo.data.ConnectionStatus
 import com.pico.spacedemo.net.BridgeClient
 import com.pico.spacedemo.net.BridgeConfig
 import com.pico.spatial.ui.design.Button
@@ -49,6 +51,29 @@ fun SettingsPage() {
     var status by remember { mutableStateOf<String?>(null) }
     var statusIsError by remember { mutableStateOf(false) }
 
+    // 连接状态变化后更新提示，避免「正在重连」文案一直停留。
+    LaunchedEffect(state.connection, state.serverName) {
+        when (state.connection) {
+            ConnectionStatus.CONNECTED -> {
+                if (!statusIsError) {
+                    status = "已连接：${state.serverName.ifBlank { "pico-space-bridge" }} · ${BridgeConfig.wsUrl}"
+                }
+            }
+
+            ConnectionStatus.DEMO -> {
+                statusIsError = false
+                status = "未连接 PC 桥，已进入演示模式；请检查 Host / Port / Token"
+            }
+
+            ConnectionStatus.ERROR -> {
+                statusIsError = true
+                status = "连接失败：${state.lastError ?: "请检查地址与 token"}"
+            }
+
+            ConnectionStatus.CONNECTING -> Unit
+        }
+    }
+
     fun save() {
         val normalizedHost = host.trim()
         val parsedPort = port.trim().toIntOrNull()
@@ -72,7 +97,7 @@ fun SettingsPage() {
                 )
                 BridgeClient.reconnect()
                 statusIsError = false
-                status = "已保存，正在重连：${BridgeConfig.wsUrl}"
+                status = "已保存，正在重连…"
                 AppStore.showToast("info", "设置已保存，正在重新连接 PC 桥")
             }
         }
