@@ -371,3 +371,26 @@ bridge/
    ├─ mock.js            # demo 模式脚本化 mock engine
    └─ server.js          # WS 服务、心跳、健康检查（含 sources）、动作回执
 ```
+
+## 8. Windows 单文件桥（评委 / 真实用户，无需 Node）
+
+已构建产物：`bridge/release/PicoAgentBridge-win64.zip`（约 33 MB）
+
+```text
+PicoAgentBridge.exe      88 MB，单文件，内置 Node 24 + bridge 代码 + ws/yaml
+StartBridge.bat          live 模式：DSH + Claude Code + Codex，host 0.0.0.0:8765
+StartBridge-demo.bat     无 DSH 时的演示模式
+README.txt               评委/用户三步连接说明
+```
+
+- 双击 `StartBridge.bat`，窗口会打印本机 LAN 地址与 token；头显「连接我的电脑」里填 PC IP + 8765 + dev-token 即可。
+- 首次运行 Windows 防火墙弹窗选「允许」；仅用于可信局域网。
+- exe 未签名，SmartScreen 可能提示「更多信息 → 仍要运行」；这是 Node SEA 打包的正常现象。
+- 重新构建（需要 Node 22+，会自动安装 esbuild/postject 并做 self-test）：
+
+```powershell
+cd bridge
+powershell -ExecutionPolicy Bypass -File build-exe.ps1
+```
+
+构建流程：esbuild 打包 `src/index.js` → CJS → `node --experimental-sea-config` → 复制 `node.exe` → `postject` 注入 → `--self-test` 冒烟。
