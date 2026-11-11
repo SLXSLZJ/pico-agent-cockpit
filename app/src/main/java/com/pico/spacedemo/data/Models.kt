@@ -217,6 +217,8 @@ data class AppState(
     val lastError: String? = null,
     val lastPongAt: Long = 0L,
     val updatedAt: Long = 0L,
+    /** 首次启动引导页是否可见（由 Application 根据 SharedPreferences 初始化）。 */
+    val showOnboarding: Boolean = false,
 ) {
     /** 当前选中；默认优先可用（非「需迁移」）的 Agent，避免一进来就停在旧会话上。 */
     val selectedAgent: Agent?

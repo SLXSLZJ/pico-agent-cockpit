@@ -382,7 +382,10 @@ object DemoData {
         usageToday = UsageToday(
             inputTokens = 1_284_300,
             outputTokens = 356_800,
+            cacheReadTokens = 2_386_000,
+            sessions = 3,
             cost = 0.86,
+            costAvailable = true,
         ),
         updatedAt = now,
     )

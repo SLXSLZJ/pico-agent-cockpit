@@ -37,6 +37,13 @@ import org.json.JSONObject
  */
 @Composable
 fun AgentDetailPage() {
+    val state = AppStore.state
+    // 首次启动先给引导页：演示 / 连接电脑两条路径；完成一次后不再出现。
+    if (state.showOnboarding) {
+        OnboardingPage()
+        return
+    }
+
     // SPIKE DEMO：自动打开副窗，便于无手势环境下验证多窗口；正式版改为工具栏按钮。
     val navigator = LocalSpatialNavigator.current
     LaunchedEffect(Unit) {
@@ -44,7 +51,6 @@ fun AgentDetailPage() {
         navigator.openWindowContainer("Wallet")
     }
 
-    val state = AppStore.state
     val agent = state.selectedAgent
     val scrollState = rememberScrollState()
 

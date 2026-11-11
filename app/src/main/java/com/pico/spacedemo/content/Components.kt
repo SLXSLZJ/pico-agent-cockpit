@@ -182,7 +182,7 @@ internal fun DemoModeBanner() {
         Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
             Text(
                 text = "演示模式：未连接 PC 桥，以下为内置数据",
-                color = accent,
+                color = PicoTheme.colorScheme.labelPrimary,
                 style = PicoTheme.typography.titleSmall,
             )
             Text(

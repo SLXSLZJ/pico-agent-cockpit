@@ -59,6 +59,11 @@ object AppStore {
 
     fun setConnection(status: ConnectionStatus) = dispatch { it.copy(connection = status) }
 
+    /** 首次引导页显隐；只在 Application 启动与引导按钮点击时调用。 */
+    fun setOnboardingVisible(visible: Boolean) = dispatch {
+        it.copy(showOnboarding = visible, updatedAt = System.currentTimeMillis())
+    }
+
     fun applyHello(
         serverName: String,
         serverVersion: String,

@@ -26,6 +26,9 @@ object BridgeConfig {
     private const val KEY_PORT = "port"
     private const val KEY_TOKEN = "token"
     private const val KEY_USE_WSS = "use_wss"
+    private const val KEY_ONBOARDING_DONE = "onboarding_done"
+    private const val KEY_PREFER_DEMO = "prefer_demo"
+    private const val KEY_LAST_CONNECTED_AT = "last_connected_at"
 
     /** 最近一次从 SharedPreferences 读取到的句柄；未初始化时为 null。 */
     @Volatile
@@ -47,6 +50,25 @@ object BridgeConfig {
     @Volatile
     var useWss: Boolean = false
         private set
+
+    /** 首次引导是否已完成（完成过就不再显示引导页）。 */
+    @Volatile
+    var onboardingDone: Boolean = false
+        private set
+
+    /** 用户主动选择「体验演示」后，下次启动直接进入演示，避免空等连接。 */
+    @Volatile
+    var preferDemo: Boolean = false
+        private set
+
+    /** 最近一次成功连上 PC 桥的时间；0 表示从未连过（首次启动直接给演示）。 */
+    @Volatile
+    var lastConnectedAt: Long = 0L
+        private set
+
+    /** 是否应该启动即进入演示：用户选了演示，或从未成功连接过真桥。 */
+    val shouldStartInDemo: Boolean
+        get() = preferDemo || lastConnectedAt <= 0L
 
     /** 当前连接地址，例如 ws://10.0.2.2:8765/ws?token=dev-token。 */
     val wsUrl: String
@@ -85,6 +107,9 @@ object BridgeConfig {
         port = stored.getInt(KEY_PORT, DEFAULT_PORT).takeIf { it in 1..65535 } ?: DEFAULT_PORT
         token = stored.getString(KEY_TOKEN, DEFAULT_TOKEN).orEmpty()
         useWss = stored.getBoolean(KEY_USE_WSS, false)
+        onboardingDone = stored.getBoolean(KEY_ONBOARDING_DONE, false)
+        preferDemo = stored.getBoolean(KEY_PREFER_DEMO, false)
+        lastConnectedAt = stored.getLong(KEY_LAST_CONNECTED_AT, 0L)
     }
 
     /**
@@ -104,5 +129,27 @@ object BridgeConfig {
             .putString(KEY_TOKEN, this.token)
             .putBoolean(KEY_USE_WSS, this.useWss)
             .apply()
+    }
+
+    /** 首次引导完成一次后持久化，后续启动直接进入驾驶舱。 */
+    @Synchronized
+    fun setOnboardingDone() {
+        onboardingDone = true
+        prefs?.edit()?.putBoolean(KEY_ONBOARDING_DONE, true)?.apply()
+    }
+
+    /** 用户选择「体验演示」后记住偏好；下次启动直接给演示数据。 */
+    @Synchronized
+    fun setPreferDemo(value: Boolean) {
+        preferDemo = value
+        prefs?.edit()?.putBoolean(KEY_PREFER_DEMO, value)?.apply()
+    }
+
+    /** 成功连上真桥后记录时间，之后启动不再立即进入演示。 */
+    @Synchronized
+    fun markLiveConnected() {
+        lastConnectedAt = System.currentTimeMillis()
+        if (preferDemo) setPreferDemo(false)
+        prefs?.edit()?.putLong(KEY_LAST_CONNECTED_AT, lastConnectedAt)?.apply()
     }
 }

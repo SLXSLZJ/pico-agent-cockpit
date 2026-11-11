@@ -115,11 +115,34 @@ object BridgeClient {
     fun connect() {
         if (started) return
         started = true
-        AppStore.setConnection(ConnectionStatus.CONNECTING)
+        // 首次启动 / 用户选择了演示：先把内置数据亮出来，再在后台尝试连接真桥。
+        // 连上后 hello/snapshot 会停掉演示并用 live 数据覆盖，避免空屏等待。
+        if (BridgeConfig.shouldStartInDemo) {
+            startDemoNow(notify = false)
+        } else {
+            AppStore.setConnection(ConnectionStatus.CONNECTING)
+        }
         scheduleDemoFallback()
         mainHandler.removeCallbacks(watchdogRunnable)
         mainHandler.postDelayed(watchdogRunnable, WATCHDOG_INTERVAL_MS)
         openSocket()
+    }
+
+    /**
+     * 立即进入内置演示（首次引导的「体验演示」按钮也走这里）。
+     * 已连上真桥时不做任何事，避免把 live 数据替换成 mock。
+     */
+    @Synchronized
+    fun startDemoNow(notify: Boolean = true) {
+        if (connected || demoActive) return
+        demoActive = true
+        fallbackToken++
+        fallbackPending = false
+        AppStore.setConnection(ConnectionStatus.DEMO)
+        AppStore.setError(null)
+        DemoData.startDemo()
+        if (notify) AppStore.showToast("info", "已进入演示模式，可随时在「设置」里连接电脑")
+        Log.i(TAG, "entered built-in demo mode")
     }
 
     /**
@@ -268,6 +291,8 @@ object BridgeClient {
         fallbackToken++
         fallbackPending = false
         mainHandler.removeCallbacks(reconnectRunnable)
+        // 记住「连过真桥」，之后启动不再抢先进入演示。
+        BridgeConfig.markLiveConnected()
 
         // 连上后立即停演示循环；mock 快照等 hello/snapshot 到达时再清，
         // 避免握手失败时看板先闪成空白。
@@ -293,6 +318,7 @@ object BridgeClient {
         lastFrameAt = SystemClock.elapsedRealtime()
         fallbackToken++
         fallbackPending = false
+        BridgeConfig.markLiveConnected()
         stopDemo(clearData = false)
         AppStore.setConnection(ConnectionStatus.CONNECTED)
     }
@@ -350,12 +376,7 @@ object BridgeClient {
 
     private fun enterDemoIfNeeded() {
         if (connected || demoActive) return
-        demoActive = true
-        AppStore.setConnection(ConnectionStatus.DEMO)
-        AppStore.setError(null)
-        DemoData.startDemo()
-        AppStore.showToast("info", "未连接到 PC 桥，已进入内置演示模式")
-        Log.i(TAG, "entered built-in demo mode")
+        startDemoNow(notify = true)
     }
 
     // endregion
