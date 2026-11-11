@@ -74,7 +74,7 @@ export function mapDshSessionItem(item, overlay = {}) {
     // 迁移不可用的会话没有「最近输出」——不要把它伪装成输出，单独放 unavailableReason。
     lastOutput: lastOutput ?? undefined,
     unavailableReason: migrationRequired
-      ? '该会话由旧版 DSH（0.1.7）创建，当前 DSH 0.2.2 需要先迁移会话日志才能读取；请稍后在桌面端处理，或先查看其他会话。'
+      ? '该会话由旧版 DSH（0.1.7）创建；在 DSH 桌面版中打开该会话即可自动完成迁移，之后点刷新就能在这里查看。'
       : undefined,
     usage,
     capabilities: {

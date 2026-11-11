@@ -16,6 +16,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.pico.spacedemo.data.Agent
@@ -54,6 +55,14 @@ private fun SourceFilter.matches(agent: Agent): Boolean = when (this) {
     SourceFilter.DSH -> agent.source == "dsh"
     SourceFilter.CODEX -> agent.source == "codex"
     SourceFilter.CLAUDE -> agent.source == "claude-code"
+}
+
+/** 来源行的强调色：用于圆点与选中态，和「状态」行做视觉区分。 */
+private fun sourceAccent(filter: SourceFilter): Color = when (filter) {
+    SourceFilter.ALL -> Color(0xFF6B7280)
+    SourceFilter.DSH -> Color(0xFF2F6BFF)
+    SourceFilter.CODEX -> Color(0xFF1F8A4C)
+    SourceFilter.CLAUDE -> Color(0xFF8A4DDB)
 }
 
 /**
@@ -102,7 +111,7 @@ fun AgentBoardPage() {
 
         Divider()
 
-        // 来源筛选：全部 / DeepSeek Harness / Codex / Claude Code
+        // 来源筛选：彩色圆点 + 填充胶囊，突出「来源」维度
         Row(
             modifier = Modifier.fillMaxWidth(),
             horizontalArrangement = Arrangement.spacedBy(8.dp),
@@ -119,29 +128,40 @@ fun AgentBoardPage() {
                     text = "${option.label} $count",
                     selected = sourceFilter == option,
                     onClick = { sourceFilter = option },
+                    accent = sourceAccent(option),
+                    showDot = true,
                 )
             }
         }
 
+        // 状态筛选：紧凑的描边胶囊，与来源行形成层级差异
         Row(
             modifier = Modifier.fillMaxWidth(),
             horizontalArrangement = Arrangement.spacedBy(8.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
+            Text(
+                text = "状态",
+                color = PicoTheme.colorScheme.labelTertiary,
+                style = PicoTheme.typography.bodySmall,
+            )
             FilterChip(
                 text = "${BoardFilter.ACTIVE.label} $activeCount",
                 selected = filter == BoardFilter.ACTIVE,
                 onClick = { filter = BoardFilter.ACTIVE },
+                compact = true,
             )
             FilterChip(
                 text = "${BoardFilter.ALL.label} ${state.agents.size}",
                 selected = filter == BoardFilter.ALL,
                 onClick = { filter = BoardFilter.ALL },
+                compact = true,
             )
             FilterChip(
                 text = "${BoardFilter.MIGRATION.label} ${state.unavailableCount}",
                 selected = filter == BoardFilter.MIGRATION,
                 onClick = { filter = BoardFilter.MIGRATION },
+                compact = true,
             )
             Spacer(Modifier.weight(1f))
             Text(

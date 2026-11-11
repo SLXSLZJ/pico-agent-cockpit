@@ -23,6 +23,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import com.pico.spacedemo.data.Agent
 import com.pico.spacedemo.data.AgentStatus
 import com.pico.spacedemo.data.AppStore
@@ -90,28 +91,56 @@ internal fun FilterChip(
     selected: Boolean,
     onClick: () -> Unit,
     modifier: Modifier = Modifier,
+    accent: Color? = null,
+    showDot: Boolean = false,
+    compact: Boolean = false,
 ) {
     val shape = RoundedCornerShape(50)
-    val contentColor =
-        if (selected) PicoTheme.colorScheme.labelPrimary else PicoTheme.colorScheme.labelSecondary
-    val lineColor =
-        if (selected) PicoTheme.colorScheme.labelPrimary else PicoTheme.colorScheme.dividerLine
+    val accentColor = accent
+    val contentColor = when {
+        selected && accentColor != null -> accentColor
+        selected -> PicoTheme.colorScheme.labelPrimary
+        else -> PicoTheme.colorScheme.labelSecondary
+    }
+    val lineColor = when {
+        selected && accentColor != null -> accentColor.copy(alpha = 0.55f)
+        selected -> PicoTheme.colorScheme.labelPrimary
+        else -> PicoTheme.colorScheme.dividerLine
+    }
+    val background = when {
+        selected && accentColor != null -> accentColor.copy(alpha = 0.16f)
+        selected -> PicoTheme.colorScheme.fillTertiary
+        else -> PicoTheme.colorScheme.fillSecondary
+    }
     Row(
         modifier = modifier
             .clip(shape)
-            .background(
-                if (selected) PicoTheme.colorScheme.fillTertiary
-                else PicoTheme.colorScheme.fillSecondary,
-            )
+            .background(background)
             .border(if (selected) 1.5.dp else 1.dp, lineColor, shape)
             .clickable(onClick = onClick)
-            .padding(horizontal = 14.dp, vertical = 7.dp),
+            .padding(
+                horizontal = if (compact) 10.dp else 14.dp,
+                vertical = if (compact) 5.dp else 7.dp,
+            ),
         verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(6.dp),
     ) {
+        if (showDot) {
+            Box(
+                Modifier
+                    .size(if (compact) 6.dp else 7.dp)
+                    .clip(CircleShape)
+                    .background(accentColor ?: PicoTheme.colorScheme.labelTertiary),
+            )
+        }
         Text(
             text = text,
             color = contentColor,
-            style = PicoTheme.typography.labelSmall,
+            style = if (compact) {
+                PicoTheme.typography.labelSmall.copy(fontSize = 11.sp)
+            } else {
+                PicoTheme.typography.labelSmall
+            },
         )
     }
 }
