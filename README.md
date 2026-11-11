@@ -2,7 +2,7 @@
 
 头显里的「AI 同事座舱」：把电脑上多个 AI Agent（DSH / Claude Code / Codex）的状态、待办、产出、账户额度变成周围的空间化面板；凝视+捏合审批、快捷指令/语音下命令，**不串流桌面**。
 
-> 参赛方向最终以 `docs/research/agent-cockpit-feasibility.md` 为准；当前处于 MVP 第一周。
+> 参赛方向最终以 `docs/research/agent-cockpit-feasibility.md` 为准；当前处于 MVP W3（首次引导 / 演示模式 / 局域网配对 / 评委体验包）。
 
 ## 结构
 
@@ -38,6 +38,8 @@ pico-cli app launch com.pico.spacedemo
 
 ## 文档
 
+- **评委/用户快速开始：[docs/judge-quickstart.md](docs/judge-quickstart.md)**
+- **3 分钟演示视频脚本：[docs/demo-script.md](docs/demo-script.md)**
 - 协议：[docs/spatial-bridge-protocol.md](docs/spatial-bridge-protocol.md)
 - Spike 报告：[docs/spike-report.md](docs/spike-report.md)
 - 技术评估：[docs/research/agent-cockpit-feasibility.md](docs/research/agent-cockpit-feasibility.md)

@@ -48,5 +48,9 @@ bridge/dist/
 bridge/release/PicoAgentBridge-win64/PicoAgentBridge.exe
 bridge/release/PicoAgentBridge-win64.zip
 
+# 评委体验包（APK/ZIP 二进制，本地打包分发）
+release/judge-kit/
+release/PicoAgentCockpit-JudgeKit-*.zip
+
 # Node dependencies (build tooling; bridge has its own ignore)
 node_modules/

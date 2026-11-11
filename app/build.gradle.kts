@@ -26,6 +26,9 @@ android {
                 getDefaultProguardFile("proguard-android-optimize.txt"),
                 "proguard-rules.pro"
             )
+            // 比赛/评委侧载用：release 用 debug keystore 签名，保证可直接安装。
+            // 正式上架前替换为自己的发布签名。
+            signingConfig = signingConfigs.getByName("debug")
         }
     }
     compileOptions {
