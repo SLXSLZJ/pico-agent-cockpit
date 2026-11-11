@@ -157,8 +157,14 @@ fun WalletPage() {
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
             )
+            val heartbeat = when {
+                state.lastPongAt <= 0L -> "等待心跳"
+                System.currentTimeMillis() - state.lastPongAt < 60_000L -> "心跳正常"
+                else -> "心跳超时"
+            }
             Text(
-                text = "最近 pong ${formatClock(state.lastPongAt)} · 全局待办 ${state.pendingTotal}",
+                text = "最近心跳：${formatClock(state.lastPongAt)} · $heartbeat · " +
+                    "全局待办 ${state.pendingTotal}",
                 color = PicoTheme.colorScheme.labelTertiary,
                 style = PicoTheme.typography.bodySmall,
             )

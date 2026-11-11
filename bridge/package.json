@@ -9,7 +9,8 @@
     "start": "node src/index.js",
     "start:demo": "node src/index.js --mode demo --host 127.0.0.1 --port 8765",
     "start:live": "node src/index.js --mode live --host 127.0.0.1 --port 8765",
-    "test-client": "node test-client.js"
+    "test-client": "node test-client.js",
+    "test-sources": "node test-sources.js"
   },
   "engines": {
     "node": ">=20"

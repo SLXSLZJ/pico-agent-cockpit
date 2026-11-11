@@ -26,6 +26,9 @@ object AppStore {
     private var staged: AppState? = null
     private var flushScheduled = false
 
+    /** toast 序号只在主线程递增，用于让连续相同文案也能重新展示。 */
+    private var toastSequence = 0L
+
     private val flushRunnable = Runnable { flushNow() }
 
     /** 提交一次状态变更；高频调用会被合并。 */
@@ -139,14 +142,34 @@ object AppStore {
 
     fun showToast(level: String, text: String) = dispatch {
         it.copy(
-            lastToast = ToastMessage(level = level, text = text),
+            lastToast = ToastMessage(level = level, text = text, seq = ++toastSequence),
             updatedAt = System.currentTimeMillis(),
         )
     }
 
-    fun applyActionResult(id: String, ok: Boolean, error: String?) = dispatch {
+    /**
+     * action.result 到达：更新「上次动作」，同时 toast 成功/失败原因。
+     * 成功后的自动 refresh 由 [com.pico.spacedemo.net.BridgeClient] 负责。
+     */
+    fun applyActionResult(
+        id: String,
+        action: String? = null,
+        ok: Boolean,
+        error: String? = null,
+    ) = dispatch {
+        val label = actionLabel(action)
+        val toastText = when {
+            ok -> if (action == null) "动作成功" else "「$label」成功"
+            action == null -> "动作失败：${error?.takeIf { it.isNotBlank() } ?: "未知错误"}"
+            else -> "「$label」失败：${error?.takeIf { it.isNotBlank() } ?: "未知错误"}"
+        }
         it.copy(
-            lastActionResult = ActionResult(id = id, ok = ok, error = error),
+            lastActionResult = ActionResult(id = id, action = action, ok = ok, error = error),
+            lastToast = ToastMessage(
+                level = if (ok) "success" else "error",
+                text = toastText,
+                seq = ++toastSequence,
+            ),
             updatedAt = System.currentTimeMillis(),
         )
     }

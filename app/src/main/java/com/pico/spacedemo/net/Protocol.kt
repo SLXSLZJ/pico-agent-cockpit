@@ -104,7 +104,7 @@ object Protocol {
 
             "pong" -> AppStore.applyPong(json.optLong("at", System.currentTimeMillis()))
 
-            "action.result" -> AppStore.applyActionResult(
+            "action.result" -> BridgeClient.finishAction(
                 id = json.optString("id"),
                 ok = json.optBoolean("ok", false),
                 error = json.textOrNull("error"),

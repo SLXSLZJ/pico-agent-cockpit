@@ -15,6 +15,8 @@
 import os from 'node:os';
 import path from 'node:path';
 import { authenticate, AuthError, normalizeDshUrl, defaultCredentialsPath } from './auth.js';
+import { ClaudeAdapter } from './claude.js';
+import { CodexAdapter } from './codex.js';
 import { DshClient, DshEventStream, DshRpcError } from './dsh.js';
 import { AgentRegistry, clampText, mapDshSessionItem, sortAgents } from './registry.js';
 import { MockEngine } from './mock.js';
@@ -22,6 +24,7 @@ import { BridgeServer, SERVER_NAME, SERVER_VERSION, PROTOCOL_VERSION } from './s
 
 const LIVE_POLL_MS = 10_000;
 const ACCOUNT_POLL_MS = 60_000;
+const SOURCE_POLL_MS = 1_500;
 const MAX_AGENTS = 0;
 const MERGE_MS = 100;
 const SNAPSHOT_MS = 30_000;
@@ -29,6 +32,17 @@ const DEMO_STEP_MS = 4_000;
 const OUTPUT_ENRICH_LIMIT = 8;
 const DEFAULT_PRESET = 'minimal';
 const EVENT_MAX_ATTEMPTS = 50;
+const READ_ONLY_SOURCE_PREFIXES = ['claude-code:', 'codex:'];
+
+/** @param {string} value @returns {string[]|null} */
+function parseSources(value) {
+  const valid = ['dsh', 'claude', 'codex'];
+  if (value === undefined) return ['dsh'];
+  if (value === true) return null;
+  const list = [...new Set(String(value).split(',').map((item) => item.trim().toLowerCase()).filter(Boolean))];
+  if (list.length === 0 || list.some((item) => !valid.includes(item))) return null;
+  return list;
+}
 
 const log = (line) => {
   const stamp = new Date().toISOString().slice(11, 19);
@@ -69,6 +83,28 @@ class LiveEngine {
     this.defaultCwd = options.defaultCwd;
     this.agentPreset = options.agentPreset;
     this.maxAgents = options.maxAgents;
+    this.sources = Array.isArray(options.sources) && options.sources.length > 0 ? options.sources : ['dsh'];
+    this._fileSources = new Map();
+    this._sourceTimer = null;
+    this._sourceScanning = false;
+    this._sourceScanQueued = false;
+    this._dshError = null;
+    if (this.sources.includes('claude')) {
+      this._fileSources.set('claude', {
+        adapter: new ClaudeAdapter({ home: options.claudeHome, log }),
+        agents: new Map(),
+        signatures: new Map(),
+        health: { enabled: true, connected: false, lastEventAt: null, lastError: 'not scanned yet' },
+      });
+    }
+    if (this.sources.includes('codex')) {
+      this._fileSources.set('codex', {
+        adapter: new CodexAdapter({ home: options.codexHome, log }),
+        agents: new Map(),
+        signatures: new Map(),
+        health: { enabled: true, connected: false, lastEventAt: null, lastError: 'not scanned yet' },
+      });
+    }
   }
 
   /** @param {(frame:object)=>void} handler @returns {()=>void} */
@@ -78,6 +114,22 @@ class LiveEngine {
   }
 
   async start() {
+    if (this.sources.includes('dsh')) {
+      try {
+        await this._startDsh();
+      } catch (error) {
+        this._dshError = clampText(error?.message ?? error?.code ?? 'DSH unavailable', 200);
+        this.connected = false;
+        if (this.sources.length === 1) throw error;
+        log(`[live] DSH unavailable (${error?.code ?? error?.name ?? 'error'}); continuing with read-only sources: ${this._fileSourceNames().join(', ')}`);
+      }
+    }
+    await this._scanSources({ initial: true });
+    this._sourceTimer = setInterval(() => void this._scanSources(), this.options.sourcePollMs);
+    if (this._sourceTimer.unref) this._sourceTimer.unref();
+  }
+
+  async _startDsh() {
     this.auth = await authenticate({
       dshUrl: this.options.dshUrl,
       dshToken: this.options.dshToken,
@@ -105,8 +157,10 @@ class LiveEngine {
   async stop() {
     if (this._pollTimer) clearInterval(this._pollTimer);
     if (this._accountTimer) clearInterval(this._accountTimer);
+    if (this._sourceTimer) clearInterval(this._sourceTimer);
     this._pollTimer = null;
     this._accountTimer = null;
+    this._sourceTimer = null;
     if (this._refreshTimer) clearTimeout(this._refreshTimer);
     if (this._outputTimer) clearTimeout(this._outputTimer);
     this._refreshTimer = null;
@@ -116,13 +170,107 @@ class LiveEngine {
     this.registry.dispose();
   }
 
-  /** @returns {{version:string, connected:boolean, events:object, uptime:number}} */
+  /** @returns {string[]} */
+  _fileSourceNames() {
+    return [...this._fileSources.keys()];
+  }
+
+  /**
+   * Poll every enabled file adapter, diff its agents against the previous scan and push
+   * agent.updated / agent.removed frames through the engine broadcaster.
+   * @param {{initial?:boolean}} [options]
+   */
+  async _scanSources(options = {}) {
+    if (this._fileSources.size === 0) return;
+    if (this._sourceScanning) {
+      this._sourceScanQueued = true;
+      return;
+    }
+    this._sourceScanning = true;
+    try {
+      for (const [name, state] of this._fileSources) {
+        let agents = [];
+        try {
+          agents = await state.adapter.scan();
+        } catch (error) {
+          state.health = {
+            ...state.health,
+            connected: false,
+            lastError: clampText(error?.message ?? 'scan failed', 160),
+          };
+          log(`[${name}] scan failed (${error?.code ?? error?.name ?? 'error'})`);
+          continue;
+        }
+        const next = new Map();
+        for (const agent of agents) if (agent?.id) next.set(agent.id, agent);
+        const changed = [];
+        for (const [id, agent] of next) {
+          let signature;
+          try {
+            signature = JSON.stringify(agent);
+          } catch {
+            continue;
+          }
+          if (state.signatures.get(id) === signature) continue;
+          state.signatures.set(id, signature);
+          changed.push(agent);
+        }
+        const removed = [];
+        for (const id of state.agents.keys()) {
+          if (next.has(id)) continue;
+          removed.push(id);
+          state.signatures.delete(id);
+        }
+        state.agents = next;
+        for (const agent of changed) this._emit({ type: 'agent.updated', agent, at: Date.now() });
+        for (const id of removed) this._emit({ type: 'agent.removed', agentId: id });
+        state.health = { ...state.adapter.getHealth(), count: next.size };
+        if (changed.length > 0 || removed.length > 0) {
+          state.health.lastEventAt = Date.now();
+          log(`[${name}] scan ok: ${next.size} agents (${changed.length} updated, ${removed.length} removed)`);
+        } else if (options.initial) {
+          log(`[${name}] initial scan: ${next.size} agents${state.health.connected === true ? '' : ' (degraded)'}`);
+        }
+      }
+    } finally {
+      this._sourceScanning = false;
+      if (this._sourceScanQueued) {
+        this._sourceScanQueued = false;
+        setTimeout(() => void this._scanSources(), 250).unref?.();
+      }
+    }
+  }
+
+  /** @returns {{version:string, connected:boolean, events:object, sources:object, degraded:boolean, uptime:number}} */
   getHealth() {
     const eventStatus = this.events?.getStatus();
+    const dshEnabled = this.sources.includes('dsh');
+    const sources = {
+      dsh: {
+        enabled: dshEnabled,
+        connected: dshEnabled && this.connected === true,
+        version: this.version,
+        lastEventAt: eventStatus?.lastEventAt ?? null,
+        count: this.registry.size,
+        lastError: dshEnabled ? (this._dshError ?? eventStatus?.lastError ?? null) : null,
+      },
+    };
+    for (const name of ['claude', 'codex']) {
+      const state = this._fileSources.get(name);
+      sources[name] = state
+        ? { ...state.health, count: state.agents.size }
+        : { enabled: false, connected: false, lastEventAt: null, count: 0, lastError: null };
+    }
+    const fileDegraded = [...this._fileSources.values()].some((state) => state.health.connected !== true);
+    const degraded = dshEnabled
+      ? this.connected !== true || eventStatus?.connected !== true || fileDegraded
+      : fileDegraded;
     return {
       version: this.version,
       connected: this.connected === true,
       uptime: Math.floor((Date.now() - this.startedAt) / 1000),
+      sources,
+      degraded,
       events: eventStatus
         ? {
             connected: eventStatus.connected === true,
@@ -135,7 +283,7 @@ class LiveEngine {
             exhausted: eventStatus.exhausted === true,
             lastError: eventStatus.lastError ?? null,
           }
-        : { connected: false, lastEventAt: null, lastReadyAt: null, reconnectAttempts: 0, maxAttempts: 0, retryDelayMs: 0, nextRetryAt: null, exhausted: false, lastError: 'event stream not started' },
+        : { connected: false, lastEventAt: null, lastReadyAt: null, reconnectAttempts: 0, maxAttempts: 0, retryDelayMs: 0, nextRetryAt: null, exhausted: false, lastError: dshEnabled ? 'event stream not started' : 'DSH source disabled' },
     };
   }
 
@@ -144,9 +292,12 @@ class LiveEngine {
     return this.account;
   }
 
-  /** @returns {Array<object>} */
+  /** @returns {Array<object>} merged DSH + read-only file agents, sorted and capped */
   getAgents() {
-    return this.registry.snapshot();
+    const agents = [...this.registry.snapshot()];
+    for (const state of this._fileSources.values()) agents.push(...state.agents.values());
+    const sorted = sortAgents(agents);
+    return this.maxAgents > 0 ? sorted.slice(0, this.maxAgents) : sorted;
   }
 
   /**
@@ -154,6 +305,7 @@ class LiveEngine {
    * @param {{initial?:boolean}} [options]
    */
   async refresh(options = {}) {
+    if (!this.dsh) return;
     if (this._refreshing) {
       this._refreshQueued = true;
       return;
@@ -514,6 +666,14 @@ class LiveEngine {
     const payload = frame?.payload && typeof frame.payload === 'object' ? frame.payload : {};
     const agentId = typeof frame?.agentId === 'string' ? frame.agentId : '';
     const sessionIdOf = (id) => (id.startsWith('dsh:') ? id.slice('dsh:'.length) : id);
+    const readOnlySource = READ_ONLY_SOURCE_PREFIXES.find((prefix) => agentId.startsWith(prefix));
+    if (readOnlySource) {
+      const source = readOnlySource.slice(0, -1);
+      return { ok: false, error: `agent ${agentId} is from the read-only ${source} source; actions are not supported` };
+    }
+    if (!this.dsh && action !== 'refresh') {
+      return { ok: false, error: 'DSH source is not enabled (--sources); only refresh is available' };
+    }
     try {
       switch (action) {
         case 'send_message': {
@@ -610,7 +770,10 @@ class LiveEngine {
         }
         case 'refresh': {
           await this.refresh();
-          return { ok: true, data: { agents: this.registry.size, sessions: this._lastItems.length, at: Date.now() } };
+          await this._scanSources();
+          const counts = {};
+          for (const [name, state] of this._fileSources) counts[name] = state.agents.size;
+          return { ok: true, data: { agents: this.getAgents().length, dshSessions: this._lastItems.length, sources: counts, at: Date.now() } };
         }
         default:
           return { ok: false, error: `unknown action: ${action || '(empty)'}` };
@@ -678,7 +841,8 @@ Usage:
   node src/index.js [options]
 
 Options:
-  --mode <live|demo>        live = connect to DSH (default), demo = scripted mock agents
+  --mode <live|demo>        live = DSH and/or read-only sources (default), demo = scripted mock agents
+  --sources <list>          comma list of dsh,claude,codex (default dsh; e.g. dsh,claude,codex)
   --host <ip>               bind address (default 127.0.0.1; use 0.0.0.0 only for the emulator)
   --port <port>             WS/HTTP port (default 8765)
   --token <dev-token>       dev token required by ws://<host>:<port>/ws?token=... (default dev-token)
@@ -686,6 +850,9 @@ Options:
   --dsh-token <token|url>   DSH launch token or launch URL; exchanged for the owner cookie first
   --launch-token <token>    alias of --dsh-token
   --credentials <path>      DSH credentials YAML (default ~/.dsh/.credentials.yaml)
+  --claude-home <dir>       Claude Code home (default ~/.claude)
+  --codex-home <dir>        Codex home (default ~/.codex)
+  --source-poll-ms <ms>     read-only file adapter scan interval (default 1500)
   --poll-ms <ms>            live session/list poll interval (default 10000)
   --account-poll-ms <ms>    live account poll interval (default 60000)
   --events-max-attempts <n> max consecutive $events reconnect attempts before giving up (default 50)
@@ -723,12 +890,23 @@ async function main() {
   }
   const tokenArg = args.token ?? args.devToken ?? 'dev-token';
   const token = typeof tokenArg === 'string' && tokenArg.length > 0 ? tokenArg : 'dev-token';
+  const sources = parseSources(args.sources);
+  if (!sources) {
+    log(`invalid --sources ${args.sources === true ? '(empty)' : String(args.sources)} (expected a comma list of dsh,claude,codex)`);
+    process.exitCode = 2;
+    return;
+  }
   if (mode === 'demo' && (args.dshToken || args.launchToken)) log('[demo] --dsh-token ignored in demo mode');
+  if (mode === 'demo' && args.sources !== undefined) log('[demo] --sources ignored in demo mode');
   const options = {
     host,
     port,
     token,
     mode,
+    sources,
+    sourcePollMs: Math.max(500, numberArg(args.sourcePollMs, SOURCE_POLL_MS)),
+    claudeHome: String(args.claudeHome ?? path.join(os.homedir(), '.claude')),
+    codexHome: String(args.codexHome ?? path.join(os.homedir(), '.codex')),
     pollMs: Math.max(1_000, numberArg(args.pollMs, LIVE_POLL_MS)),
     accountPollMs: Math.max(5_000, numberArg(args.accountPollMs, ACCOUNT_POLL_MS)),
     eventsMaxAttempts: Math.max(1, numberArg(args.eventsMaxAttempts, EVENT_MAX_ATTEMPTS)),
@@ -783,6 +961,13 @@ async function main() {
   const health = engine.getHealth();
   const wsUrl = `ws://${displayHost(options.host)}:${options.port}/ws?token=${token}`;
   const httpUrl = `http://${displayHost(options.host)}:${options.port}/health`;
+  const dshEnabled = mode === 'live' && options.sources.includes('dsh');
+  const fileLine = mode === 'live'
+    ? ['claude', 'codex']
+        .filter((name) => health.sources?.[name]?.enabled)
+        .map((name) => `${name}=${health.sources[name].count}`)
+        .join(', ')
+    : '';
   const lanLines = options.host === '0.0.0.0'
     ? lanAddresses().map((address) => `  LAN       : ws://${address}:${options.port}/ws?token=${token}  (dev only, trusted network)`)
     : [];
@@ -794,19 +979,25 @@ async function main() {
       `  WS        : ${wsUrl}`,
       `  health    : ${httpUrl}`,
       `  protocol  : ${PROTOCOL_VERSION} (Spatial Bridge v0)`,
+      mode === 'live' ? `  sources   : ${options.sources.join(',')}` : `  demo      : ${engine.registry.size} mock agents, step ${options.stepMs}ms`,
       mode === 'live'
-        ? `  DSH       : ${normalizeDshUrl(options.dshUrl).baseUrl} — ${health.connected ? 'connected' : 'disconnected'}, version ${health.version}`
-        : `  demo      : ${engine.registry.size} mock agents, step ${options.stepMs}ms`,
-      mode === 'live'
-        ? `  events    : ${health.events?.connected ? 'connected' : health.events?.exhausted ? 'exhausted (see /health)' : 'connecting…'}`
+        ? dshEnabled
+          ? `  DSH       : ${normalizeDshUrl(options.dshUrl).baseUrl} — ${health.connected ? 'connected' : 'unavailable'}, version ${health.version}`
+          : `  DSH       : disabled (--sources ${options.sources.join(',')})`
         : `  events    : n/a (demo has no DSH event stream)`,
+      mode === 'live'
+        ? dshEnabled
+          ? `  events    : ${health.events?.connected ? 'connected' : health.events?.exhausted ? 'exhausted (see /health)' : health.sources?.dsh?.connected ? 'connecting…' : 'n/a (DSH unavailable)'}`
+          : `  events    : n/a (DSH source disabled)`
+        : null,
+      mode === 'live' ? `  files     : ${fileLine || 'none'} (poll ${options.sourcePollMs}ms)` : null,
       `  host bind : ${options.host}${options.host === '0.0.0.0' ? '  (LAN visible: dev use only)' : ''}`,
       `  emulator  : from the Android emulator use 10.0.2.2:${options.port}${options.host === '0.0.0.0' ? '' : ' (or start with --host 0.0.0.0)'}`,
       ...lanLines,
       '  notes     : dev token + plaintext WS; owner cookie kept in memory only',
       '=====================================================',
       '',
-    ].join('\n'),
+    ].filter((line) => line !== null).join('\n'),
   );
 
   let stopping = false;

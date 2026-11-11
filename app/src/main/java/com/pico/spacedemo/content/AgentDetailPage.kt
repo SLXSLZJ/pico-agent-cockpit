@@ -20,6 +20,7 @@ import com.pico.spacedemo.data.Agent
 import com.pico.spacedemo.data.AppStore
 import com.pico.spacedemo.data.ConnectionStatus
 import com.pico.spacedemo.data.Pending
+import com.pico.spacedemo.data.actionLabel
 import com.pico.spacedemo.net.BridgeClient
 import com.pico.spatial.ui.design.Button
 import com.pico.spatial.ui.design.Divider
@@ -45,11 +46,19 @@ fun AgentDetailPage() {
 
     val state = AppStore.state
     val agent = state.selectedAgent
+    val scrollState = rememberScrollState()
+
+    // 切换 Agent 时回到顶部，让「最近输出」从第一行开始阅读，而不是停在上一会话的滚动位置。
+    LaunchedEffect(agent?.id) {
+        scrollState.scrollTo(0)
+    }
+
+    SnackToastEffect()
 
     Column(
         modifier = Modifier
             .fillMaxSize()
-            .verticalScroll(rememberScrollState())
+            .verticalScroll(scrollState)
             .padding(28.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp),
     ) {
@@ -73,6 +82,10 @@ fun AgentDetailPage() {
         }
 
         Divider()
+
+        if (state.connection == ConnectionStatus.DEMO) {
+            DemoModeBanner()
+        }
 
         if (agent == null) {
             EmptyCard("尚未收到 Agent 数据。PC 桥不可用时会自动进入演示模式，请稍候…")
@@ -311,6 +324,9 @@ private fun AgentActionRow(agent: Agent) {
         Button(onClick = { navigator.openWindowContainer("Wallet") }) {
             Text("钱包")
         }
+        Button(onClick = { navigator.openWindowContainer("Settings") }) {
+            Text("设置")
+        }
     }
 }
 
@@ -401,9 +417,9 @@ private fun FeedbackBlock() {
     state.lastActionResult?.let {
         Text(
             text = if (it.ok) {
-                "上次动作：成功"
+                "上次动作：${actionLabel(it.action)} 成功"
             } else {
-                "上次动作：失败（${it.error ?: "未知错误"}）"
+                "上次动作：${actionLabel(it.action)} 失败（${it.error ?: "未知错误"}）"
             },
             color = if (it.ok) PicoTheme.colorScheme.passable else PicoTheme.colorScheme.error,
             style = PicoTheme.typography.bodySmall,

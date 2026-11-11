@@ -2,6 +2,7 @@ package com.pico.spacedemo.data
 
 import android.os.Handler
 import android.os.Looper
+import com.pico.spacedemo.net.BridgeClient
 import org.json.JSONObject
 
 /**
@@ -27,8 +28,8 @@ object DemoData {
 
     private var running = false
     private var tick = 0
-    private var stageIndex = intArrayOf(2, 0, 3)
-    private var hold = intArrayOf(0, 0, 0)
+    private var stageIndex = intArrayOf(0, 1, 2)
+    private var hold = intArrayOf(0, 3, 3)
 
     private data class Stage(
         val status: AgentStatus,
@@ -39,7 +40,6 @@ object DemoData {
 
     private val stages = listOf(
         Stage(AgentStatus.RUNNING, 0.25f, "正在读取仓库与任务上下文…"),
-        Stage(AgentStatus.RUNNING, 0.65f, "正在运行测试 npm test…"),
         Stage(
             status = AgentStatus.WAITING_APPROVAL,
             progress = 0.65f,
@@ -86,8 +86,8 @@ object DemoData {
         if (running) return
         running = true
         tick = 0
-        stageIndex = intArrayOf(2, 0, 3)
-        hold = intArrayOf(3, 0, 0)
+        stageIndex = intArrayOf(0, 1, 2)
+        hold = intArrayOf(0, 3, 3)
 
         val now = System.currentTimeMillis()
         val agents = initialAgents(now)
@@ -111,13 +111,20 @@ object DemoData {
 
     /**
      * 处理来自 UI 的动作，模拟成功并回写 action.result。
+     *
+     * 动作成功后 [BridgeClient] 会自动 refresh；带 `source=auto` 的刷新只确认状态，
+     * 不重置演示进度，避免刚点完「批准」就被重置回初始阶段。
      */
     fun handleAction(actionId: String, action: String, agentId: String?, payload: JSONObject?) {
         if (!running) startDemo()
 
         if (action == "refresh") {
-            refresh()
-            AppStore.applyActionResult(actionId, true, null)
+            if (payload?.optString("source") == "auto") {
+                AppStore.dispatch { it.copy(updatedAt = System.currentTimeMillis()) }
+            } else {
+                refresh()
+            }
+            BridgeClient.finishAction(actionId, true, null)
             return
         }
 
@@ -129,12 +136,7 @@ object DemoData {
 
         AppStore.dispatch { current ->
             val index = current.agents.indexOfFirst { it.id == targetId }
-            if (index < 0) {
-                return@dispatch current.copy(
-                    lastActionResult = ActionResult(actionId, false, "未找到目标 Agent"),
-                    updatedAt = now,
-                )
-            }
+            if (index < 0) return@dispatch current
 
             val agent = current.agents[index]
             val updated = when (action) {
@@ -202,8 +204,10 @@ object DemoData {
 
             if (index < stageIndex.size) {
                 stageIndex[index] = when (action) {
-                    "send_message", "approve", "answer", "new_task" -> 0
-                    "cancel", "reject" -> 3
+                    "send_message", "answer", "new_task" -> 0
+                    // 下一 tick 推进到 DONE；批准后应看到完成结果，而不是再次待批准。
+                    "approve" -> 1
+                    "cancel", "reject" -> 2
                     else -> stageIndex[index]
                 }
                 if (stageIndex[index] >= stages.size) stageIndex[index] = 0
@@ -212,15 +216,11 @@ object DemoData {
 
             current.copy(
                 agents = current.agents.toMutableList().also { it[index] = updated },
-                lastActionResult = ActionResult(id = actionId, ok = true, error = null),
                 updatedAt = now,
             )
         }
 
-        AppStore.showToast(
-            level = "info",
-            text = demoToast(action),
-        )
+        BridgeClient.finishAction(actionId, true, null)
     }
 
     /** 重置演示快照（对应协议里的 refresh）。 */
@@ -230,21 +230,10 @@ object DemoData {
             return
         }
         tick = 0
-        stageIndex = intArrayOf(2, 0, 3)
-        hold = intArrayOf(3, 0, 0)
+        stageIndex = intArrayOf(0, 1, 2)
+        hold = intArrayOf(0, 3, 3)
         val now = System.currentTimeMillis()
         AppStore.applySnapshot(initialAgents(now), demoAccount(now))
-        AppStore.showToast("info", "演示数据已刷新")
-    }
-
-    private fun demoToast(action: String): String = when (action) {
-        "send_message" -> "演示模式：已模拟发送消息"
-        "cancel" -> "演示模式：任务已取消"
-        "approve" -> "演示模式：已批准操作"
-        "reject" -> "演示模式：已拒绝操作"
-        "answer" -> "演示模式：已提交回答"
-        "new_task" -> "演示模式：已创建任务"
-        else -> "演示模式：动作已执行"
     }
 
     // endregion
@@ -264,7 +253,7 @@ object DemoData {
             if (current.connection != ConnectionStatus.DEMO) return@dispatch current
             val agents = current.agents.mapIndexed { index, agent ->
                 if (index < hold.size && hold[index] > 0) {
-                    // 待批准状态多停留几轮，给评审留出点击「批准/拒绝」的时间。
+                    // 待批准 / 已完成状态多停留几轮：给评审留出批准时间，也让 Markdown 输出可读。
                     hold[index]--
                     applyStage(agent, stages[stageIndex.getOrElse(index) { 0 }], now)
                 } else {
@@ -272,7 +261,13 @@ object DemoData {
                         stageIndex[index] = (stageIndex[index] + 1) % stages.size
                     }
                     val stage = stages[stageIndex.getOrElse(index) { index % stages.size }]
-                    if (index < hold.size && stage.needsApproval) hold[index] = 3
+                    if (index < hold.size) {
+                        hold[index] = when {
+                            stage.needsApproval -> 3
+                            stage.status == AgentStatus.DONE -> 3
+                            else -> 0
+                        }
+                    }
                     applyStage(agent, stage, now)
                 }
             }

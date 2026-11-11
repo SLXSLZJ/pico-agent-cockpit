@@ -3,7 +3,11 @@
 PC 侧常驻进程：把本机 DSH（DeepSeek Harness）里的 Agent 会话映射成统一 Agent 模型，
 通过 WebSocket 提供给 PICO 头显 App（Spatial Bridge 协议 v0）；同时提供无需 DSH 的演示模式（3 个脚本化 mock agent）。
 
-- Node.js ESM，无 TS 构建；依赖 `ws`、`yaml`
+第二周起增加 **Claude Code / Codex 只读适配**：直接轮询 `~/.claude` 与 `~/.codex` 的会话文件，
+把两个 CLI 的历史/运行中会话并入同一份 snapshot；这两个 source 只读（`capabilities` 全 `false`），
+不发送 prompt、不审批、不取消。DSH 掉线时文件源照常工作。
+
+- Node.js ESM，无 TS 构建；依赖 `ws`、`yaml`；Node >= 20 即可运行（Codex `.zst` 解压依赖内置 zstd：Node >= 22.15/24，旧版会跳过压缩 rollout 并在 `/health` 记录）
 - 协议契约：[`docs/spatial-bridge-protocol.md`](../docs/spatial-bridge-protocol.md)
 - DSH API 依据（0.2.2-rc.1 实测）：[`docs/research/dsh-bridge-internal-report.md`](../docs/research/dsh-bridge-internal-report.md)
 - 默认端口 `8765`；默认只绑 `127.0.0.1`；spike 用明文 WS + 固定 dev token，**仅供本机/可信局域网开发使用**
@@ -20,6 +24,15 @@ node src/index.js --mode demo --host 127.0.0.1 --port 8765 --token dev-token
 # 实况模式（默认 mode=live）：连本机 DSH Web（默认 http://127.0.0.1:10039）
 node src/index.js --mode live --host 127.0.0.1 --port 8765 --token dev-token
 
+# 多 Agent 只读聚合：DSH + Claude Code + Codex（后两者只读）
+node src/index.js --mode live --sources dsh,claude,codex --port 8765 --token dev-token
+
+# 只读文件源（完全不连 DSH；适合只观察 Claude/Codex）
+node src/index.js --mode live --sources claude,codex --port 8765 --token dev-token
+
+# 自定义 home（测试/多用户环境）
+node src/index.js --mode live --sources claude,codex --claude-home D:\tmp\.claude --codex-home D:\tmp\.codex --port 8765
+
 # 模拟器/真机联调（经 10.0.2.2 或局域网访问；仅限开发）
 node src/index.js --mode demo --host 0.0.0.0 --port 8765 --token dev-token
 ```
@@ -32,8 +45,10 @@ node src/index.js --mode demo --host 0.0.0.0 --port 8765 --token dev-token
   WS        : ws://127.0.0.1:8765/ws?token=dev-token
   health    : http://127.0.0.1:8765/health
   protocol  : 1 (Spatial Bridge v0)
+  sources   : dsh,claude,codex
   DSH       : http://127.0.0.1:10039 — connected, version 0.2.2-rc.1
   events    : connected
+  files     : claude=19, codex=39 (poll 1500ms)
   host bind : 127.0.0.1
   emulator  : from the Android emulator use 10.0.2.2:8765 (or start with --host 0.0.0.0)
 =====================================================
@@ -43,13 +58,17 @@ node src/index.js --mode demo --host 0.0.0.0 --port 8765 --token dev-token
 
 | 参数 | 默认 | 说明 |
 |---|---|---|
-| `--mode live\|demo` | `live` | `live` 连 DSH；`demo` 脚本化 mock |
+| `--mode live\|demo` | `live` | `live` = DSH 和/或只读文件源；`demo` 脚本化 mock（忽略 `--sources`） |
+| `--sources <list>` | `dsh` | 逗号列表 `dsh,claude,codex`；可只开 `claude,codex`，也可三个全开 |
 | `--host <ip>` | `127.0.0.1` | 绑定地址；`0.0.0.0` 供模拟器/真机联调（会打印 LAN 提示） |
 | `--port <port>` | `8765` | WS + HTTP 同端口 |
 | `--token <dev-token>` | `dev-token` | 头显 WS 鉴权 token（`?token=` 不匹配 → close 4401） |
 | `--dsh-url <url>` | `http://127.0.0.1:10039` | DSH Web 地址 |
 | `--dsh-token <token\|url>` | — | DSH 启动 token 或启动 URL；优先 `GET /?token=` 换 owner cookie，失败回落凭据派生 |
 | `--credentials <path>` | `~/.dsh/.credentials.yaml` | 凭据文件路径 |
+| `--claude-home <dir>` | `~/.claude` | Claude Code 数据目录（`projects/**.jsonl` + `sessions/*.json`） |
+| `--codex-home <dir>` | `~/.codex` | Codex 数据目录（`sessions/**/rollout-*.jsonl(.zst)` + `session_index.jsonl`） |
+| `--source-poll-ms` | `1500` | Claude/Codex 文件轮询间隔（毫秒，最小 500） |
 | `--poll-ms` | `10000` | live `session/list` 轮询 |
 | `--account-poll-ms` | `60000` | live 账户轮询 |
 | `--events-max-attempts` | `50` | `$events` 连续重连失败上限；用尽后停止重连并在 `/health` 标 `exhausted` |
@@ -83,6 +102,11 @@ HTTP 服务独立于 DSH 和 `$events`：即使 DSH 掉线或事件流重连耗�
     "exhausted": false,
     "lastError": null
   },
+  "sources": {
+    "dsh":    { "enabled": true,  "connected": true,  "version": "0.2.2-rc.1", "lastEventAt": 1794393171756, "count": 220, "lastError": null },
+    "claude": { "enabled": true,  "connected": true,  "lastEventAt": 1794393240318, "count": 19,  "lastError": null },
+    "codex":  { "enabled": true,  "connected": true,  "lastEventAt": 1794393240320, "count": 39,  "lastError": null }
+  },
   "degraded": false,
   "at": 1794393178036
 }
@@ -90,8 +114,11 @@ HTTP 服务独立于 DSH 和 `$events`：即使 DSH 掉线或事件流重连耗�
 
 - `dsh.connected` = 最近一次 `session/list` 是否成功；`dshVersion` 从带 cookie 的启动 HTML 解析（失败为 `unknown`）。
 - `events.connected` = `$events` 是否 ready；`lastEventAt` 是最近一帧 `$events` 的本地毫秒时间戳（可能停在 ready 时刻，不等于有业务事件）。
+- `sources.dsh/claude/codex.enabled` = 本次启动是否启用该 source；未启用的条目 `connected:false,count:0`，`lastError:null`。
+- `sources.claude/codex.connected` = home/目录可读且至少解析出一份会话（有 rollout 文件却全部解析失败时为 `false`）；`lastEventAt` = 最近一次成功扫描/发现变更的本地时间；`count` = 该 source 贡献的 agent 数；`lastError` 只含错误码/路径，不含 prompt。
+- `degraded` 只统计**已启用**的 source：任一启用 source 未连通即为 `true`；只开 `claude,codex` 时 DSH 是 disabled，不会让 `degraded` 变 `true`。
 - 事件流断线按 1s、2s、4s… 指数退避重连，**单次等待上限 30s**；连续失败达到 `maxAttempts` 后停止重连并置 `events.exhausted=true`（重启桥可重试）。连接稳定 30s 后才清零失败预算，避免抖动网关把预算刷掉。
-- `degraded` 为 `true` 表示 live 模式下 session/list 或 events 至少一项未连通；`ok` 只表示 HTTP 进程可服务。
+- 顶层 `dsh`/`events` 字段保留给旧客户端；`ok` 只表示 HTTP 进程可服务。
 
 ## 2. 自测
 
@@ -116,6 +143,27 @@ node src/index.js --mode live --host 127.0.0.1 --port 18765 --token dev-token --
 node test-client.js --url "ws://127.0.0.1:18765/ws?token=dev-token"
 (Invoke-WebRequest -Uri http://127.0.0.1:18765/health -UseBasicParsing).Content
 ```
+
+Claude Code / Codex 只读源自测（不连 DSH）：
+
+```powershell
+# 适配器直读真实 home：标题截断，只打印 lastOutput 字符数，不打印 prompt 全文
+node test-sources.js
+node test-sources.js --json
+
+# 只读双源桥（18765）：snapshot 应按 source 同时出现 claude-code / codex
+node src/index.js --mode live --sources claude,codex --host 127.0.0.1 --port 18765 --token dev-token
+node test-client.js --url "ws://127.0.0.1:18765/ws?token=dev-token" --source claude-code --agents 3
+node test-client.js --url "ws://127.0.0.1:18765/ws?token=dev-token" --source codex --agents 3
+(Invoke-WebRequest -Uri http://127.0.0.1:18765/health -UseBasicParsing).Content
+
+# DSH 不可用但文件源照常工作（degraded=true，snapshot 仍有 claude agent）
+node src/index.js --mode live --sources dsh,claude --host 127.0.0.1 --port 18766 --token dev-token `
+  --dsh-url http://127.0.0.1:19999 --credentials C:\definitely-missing\credentials.yaml
+```
+
+`test-client.js` 的 `--source <dsh|claude-code|codex|mock>` 只过滤打印行、不改变 snapshot；
+`--agents <n>` 控制每次打印条数（默认 3），summary 会附带 `snapshotSources` 计数。
 
 实况写操作（**只对自建测试会话**）：
 
@@ -175,11 +223,11 @@ node src/index.js --mode live --host 127.0.0.1 --port 18766 --token dev-token `
 | C→S | `action` | 执行后回 `action.result {id, ok, error?, data?}`；`refresh` 额外回全量 snapshot |
 | S→C | `hello` | 首帧 `{server:{name,version}, protocol:1, mode}` |
 | S→C | `snapshot` | 连接即发；`refresh` 触发；默认每 30s 兜底广播 |
-| S→C | `agent.updated` / `agent.removed` | registry diff 推送，同一 agent 100ms 合并 |
-| S→C | `account.updated` | 账户变化时推送 |
+| S→C | `agent.updated` / `agent.removed` | DSH registry diff + Claude/Codex 文件适配器 diff；同一 agent 100ms 合并 |
+| S→C | `account.updated` | 账户变化时推送（DSH only；只读源无 account） |
 | S→C | `toast` / `pong` | 提示与心跳回应 |
 | 鉴权 | `?token=` | 不匹配 → WS close 4401 |
-| HTTP | `GET /health` | 200 + `{ok,mode,uptime,dshVersion,dsh:{version,connected},events:{connected,lastEventAt,...}}`；DSH/事件流断开时仍可访问 |
+| HTTP | `GET /health` | 200 + `{ok,mode,uptime,dshVersion,dsh:{version,connected},events:{connected,lastEventAt,...},sources:{dsh,claude,codex},degraded}`；DSH/事件流断开时仍可访问 |
 
 ### Agent 映射（DSH → 统一模型）
 
@@ -194,6 +242,27 @@ node src/index.js --mode live --host 127.0.0.1 --port 18766 --token dev-token `
 | `usage` | `tokenUsage.uncachedInputTokens/outputTokens/cacheReadTokens` + `contextPressure.pressureTokens/contextWindow`；`cost` 无公开计价，不填 |
 | `pending` | DSH `$events` 转发的 `approval/request`、`user-questions/request` waterfall |
 | `capabilities` | `send`/`approve` 可用（migration-required 的 `unavailable` 为 false）；`cancel` = running；`upload` = false（spike 未实现附件） |
+
+### Agent 映射（Claude Code / Codex → 统一模型，只读）
+
+| 统一字段 | Claude Code（`~/.claude`） | Codex（`~/.codex`） |
+|---|---|---|
+| `id` | `claude-code:<sessionId>` | `codex:<threadId>` |
+| `title` | 最后一条 `ai-title.aiTitle`；否则首条真实 user 文本；否则 cwd 目录名；截断 80 | `session_index.jsonl` 的 `thread_name`；否则首条真实 user 文本；否则 cwd 目录名；截断 80 |
+| `status` | `sessions/*.json.status=idle` → `idle`；pid 存活且 5 分钟内有活动 → `running`；最后一条是 assistant → `done`；否则 `idle` | `task_started` 晚于 `task_complete` 且 15 分钟内有活动 → `running`；有 `task_complete` → `done`；无 turn 事件 → `idle`（中断的旧 turn 不会永久占 running） |
+| `lastOutput` | 最后一条 assistant text（截断 600） | `task_complete.last_agent_message`，否则最后一条 assistant `output_text`，再回退 `reasoning` 摘要（截断 600） |
+| `usage` | 汇总 assistant usage：`input_tokens + cache_creation_input_tokens` → `inputTokens`，`output_tokens` → `outputTokens`，`cache_read_input_tokens` → `cacheReadTokens` | `thread_token_usage`（累计）：`input_tokens - cached_input_tokens` → `inputTokens`，`cached_input_tokens` → `cacheReadTokens`，`output_tokens` → `outputTokens` |
+| `updatedAt` | 最后事件时间 / 文件 mtime / session metadata `updatedAt` 的最大值 | 最后记录时间 / 文件 mtime |
+| `cwd` | JSONL 或 sessions 元数据中的 cwd | `session_meta.cwd` |
+| `pending` / `currentTask` | 不提供（只读） | 不提供（只读） |
+| `capabilities` | `{send:false,approve:false,cancel:false,upload:false}` | 同左 |
+
+实现细节：
+
+- **轮询**：`--source-poll-ms`（默认 1500ms）扫描一次；按 `mtimeMs + size` 缓存，只重新解析变化的文件，变更通过 `agent.updated` 推送，文件消失推送 `agent.removed`。
+- **失败降级**：单个 JSONL/rollout 解析失败保留上一份缓存并记入 `/health.sources.<source>.lastError`；home 不存在/权限不足只让该 source `connected:false`，**不抛异常、不影响 DSH 与其他 source**。
+- **Codex `.zst`**：用 Node 内置 `zlib.zstdDecompressSync`（Node >= 22.15/24）；不可用时跳过压缩文件并在 `lastError` 记录 `zstd-unavailable`，普通 `.jsonl` 不受影响。
+- **只读边界**：`claude-code:`/`codex:` agent 的任何 action 都返回 `ok:false`（明确提示 read-only），不会写回 Claude/Codex 文件或进程。
 
 ### 动作映射
 
@@ -233,6 +302,11 @@ node src/index.js --mode live --host 127.0.0.1 --port 18766 --token dev-token `
 - **live 只读**：cookie 离线派生成功；`session/list` 217 个会话（running 2），统一模型 217 个 agent；account profile/balance 成功；`$events` 流 ready；`/health` → `{"ok":true,"mode":"live","uptime":6,"dshVersion":"0.2.2-rc.1","dsh":{"version":"0.2.2-rc.1","connected":true},"events":{"connected":true,...},"degraded":false}`。
 - **事件流韧性**（2026-11-11，隔离假 WS 服务 + 死端口实况桥）：`$events` ready 后被服务端关闭 → 按 1s/2s 退避重连并打印 `reconnect n/max in …ms`；`maxAttempts=3` 时第 3 次断开后 `exhausted=true`、不再重连。指向不存在的 DSH 端口启动 live 桥时，`/health` 仍 200，`events.connected=false、exhausted=true、lastError=ECONNREFUSED`、`degraded=true`。
 - **审批闭环（隔离测试会话 `session-096b68ec-6f71-47f3-9cd9-3057b04b5a90`，cwd `%TEMP%\agent-cockpit-approval`，standard preset）**：`$events` 收到 `approval/request`（tool `pwsh`，reason 为升级 sandbox 写 `approval-probe.txt`）→ 桥 WS snapshot 出现 `waiting_approval pending=1` → `node test-client.js --action approve` 回执 `allowed-once` → 会话日志 `approval/asked`/`approval/decided(allowed-once)` → 文件成功写入 `hello` → `session/cancel` accepted。未操作任何用户既有会话。
+- **多 Agent 只读（2026-11-11，18765）**：`--sources claude,codex` → snapshot 58 个 agent（`claude-code=19`、`codex=39`）；`/health.sources` counts 与 snapshot 一致、`degraded:false`；`test-sources.js` 直读本机 19 个 Claude jsonl 与 39 个 Codex rollout（含 `.zst`），输出标题截断且不含 prompt 全文。
+- **三源合并（18766）**：`--sources dsh,claude,codex` → snapshot 278（dsh 220 + claude-code 19 + codex 39），account 保留；`--sources dsh,claude` + 缺失凭据 → `/health.sources.dsh.connected=false`、`degraded=true`，snapshot 仍有 19 个 claude agent，DSH 不可用不影响文件源。
+- **文件轮询/差分（合成 fixture）**：追加 Claude assistant 行与 Codex `task_started`/`token_usage_record` 后 1–2s 内收到 `agent.updated`（Codex `done→running`、usage `60/20/40 → 90/30/60`）；删除 rollout 后收到 `agent.removed`。
+- **只读拒绝**：向 `codex:*` 发送 `send_message` 返回 `ok:false, error="... read-only codex source; actions are not supported"`。
+- **读取容错**：损坏的 `.jsonl.zst` → 0 agent、`connected:false`、`lastError="1 issue(s): rollout:ZSTD_error_prefix_unknown"`；home 不存在 → `lastError="home-not-found:<path>"`，桥进程保持 200 与 WS 服务。
 - **账户语义**：live `usageToday` 为本地时区（Etc/GMT-8，`dayStart=2026-11-10T16:00:00.000Z`）聚合，`cost:null`、`costAvailable:false`、`approximate:true`；demo 同样不再伪造 cost。
 - **鉴权回落**：伪造 launch token → 记元数据后回落凭据派生并正常工作；凭据缺失 → 友好报错退出码 1。
 
@@ -246,8 +320,9 @@ node src/index.js --mode live --host 127.0.0.1 --port 18766 --token dev-token `
 6. **`--max-agents>0` 裁剪时**，滑出窗口的 agent 会收到 `agent.removed`，可能造成列表抖动；默认 0（全部）不裁剪。
 7. **`cost` 无公开计价模型**：`cost` 为 `null`、`costAvailable:false`；`usageToday` 是“今日活跃会话的累计 token”近似值，不是按天账本，头显不要把 token 直接换算成金额。
 8. **事件流重连上限**：`$events` 连续失败达到 `--events-max-attempts` 后停止重连，需重启桥；断线期间的审批/提问不会补发（DSH waterfall 只转发在线事件），恢复后会清空旧 pending 并以 `session/list` 重建状态。
-9. Claude Code / Codex 适配未包含在本 spike（报告建议的 C 兜底方案，后续追加 Adapter）。
-10. 明文 WS + 固定 dev token；未经 TLS/配对，禁止公网暴露。
+9. **Claude Code / Codex 只读、且是文件轮询不是事件流**：`capabilities` 全 `false`，任何 action 都会被拒绝；状态/标题/最近输出最多滞后一个 `--source-poll-ms`（默认 1.5s）。Claude 的 `sessions/*.json` 只覆盖部分会话（本机 19 个 jsonl 仅 1 条元数据），无元数据的历史会话按最后一条 assistant 标 `done`；Codex 的 `task_started` 无后续 `task_complete` 且 15 分钟无更新按 `idle`，避免历史中断会话长期占 `running`。
+10. **Codex `.zst` 依赖 Node 内置 zstd**：Node >= 22.15/24 可解；旧版 Node 会跳过压缩 rollout，并在 `/health.sources.codex.lastError` 记 `zstd-unavailable`。`usage` 是会话累计 token（非按天），Claude 无 cost 字段，头显不要把 token 直接换算成金额。
+11. 明文 WS + 固定 dev token；未经 TLS/配对，禁止公网暴露。
 
 ## 7. 目录
 
@@ -255,12 +330,16 @@ node src/index.js --mode live --host 127.0.0.1 --port 18766 --token dev-token `
 bridge/
 ├─ package.json          # type=module，deps: ws + yaml
 ├─ README.md
-├─ test-client.js        # 自测 WS 客户端（snapshot/action/回执）
+├─ SELF-TEST.md          # 自测命令与证据
+├─ test-client.js        # 自测 WS 客户端（snapshot/action/回执，支持 --source 过滤）
+├─ test-sources.js       # Claude/Codex 适配器直读自测（脱敏输出）
 └─ src/
-   ├─ index.js           # CLI、LiveEngine（映射/事件/动作）、启动与配对打印
+   ├─ index.js           # CLI、LiveEngine（DSH + 文件源合并/轮询/降级）、启动与配对打印
    ├─ auth.js            # launch token 换取 / credentials 离线派生 owner cookie
    ├─ dsh.js             # POST /api/<ns>/<method> RPC 客户端 + $events mux 订阅
+   ├─ claude.js          # Claude Code 只读适配（projects/**.jsonl + sessions/*.json）
+   ├─ codex.js           # Codex 只读适配（sessions/**/rollout-*.jsonl(.zst) + session_index）
    ├─ registry.js        # 统一 Agent 模型映射 + 100ms 合并/去重 registry
    ├─ mock.js            # demo 模式脚本化 mock engine
-   └─ server.js          # WS 服务、心跳、健康检查、动作回执
+   └─ server.js          # WS 服务、心跳、健康检查（含 sources）、动作回执
 ```

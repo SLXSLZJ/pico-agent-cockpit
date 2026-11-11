@@ -3,7 +3,8 @@
  *
  * Endpoints:
  *   ws://<host>:<port>/ws?token=<devToken>   — protocol frames (hello/snapshot/agent.updated/... )
- *   GET http://<host>:<port>/health          — {ok, mode, uptime, dshVersion, dsh:{version,connected}, events:{connected,lastEventAt,...}}
+ *   GET http://<host>:<port>/health          — {ok, mode, uptime, dshVersion, dsh:{version,connected},
+ *                                               events:{...}, sources:{dsh,claude,codex}, degraded}
  *
  * Spike transport only: plaintext WS, fixed dev token, loopback by default. Do not expose publicly.
  */
@@ -118,6 +119,7 @@ export class BridgeServer {
     if (req.method === 'GET' && url.pathname === '/health') {
       const engineHealth = this.engine.getHealth() ?? {};
       const events = engineHealth.events ?? null;
+      const sources = engineHealth.sources ?? null;
       const health = {
         ok: true,
         mode: this.mode,
@@ -128,7 +130,10 @@ export class BridgeServer {
           connected: engineHealth.connected === true,
         },
         events,
-        degraded: this.mode === 'live' && (engineHealth.connected !== true || events?.connected !== true),
+        ...(sources ? { sources } : {}),
+        degraded:
+          engineHealth.degraded ??
+          (this.mode === 'live' && (engineHealth.connected !== true || events?.connected !== true)),
         at: Date.now(),
       };
       this._json(res, 200, health);
@@ -211,7 +216,7 @@ export class BridgeServer {
       mode: this.mode,
     });
     this._sendSnapshot(ws);
-    this.log(`[server] client #${connectionId} connected (agents ${this.engine.registry.size})`);
+    this.log(`[server] client #${connectionId} connected (agents ${this.engine.getAgents().length})`);
   }
 
   /**

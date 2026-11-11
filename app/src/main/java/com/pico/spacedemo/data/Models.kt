@@ -171,14 +171,30 @@ data class Account(
 data class ToastMessage(
     val level: String = "info",
     val text: String = "",
+    /** 单调递增序号，保证相同文案的连续 toast 也能触发一次新的展示。 */
+    val seq: Long = 0L,
 )
 
 @Immutable
 data class ActionResult(
     val id: String = "",
+    val action: String? = null,
     val ok: Boolean = true,
     val error: String? = null,
 )
+
+/** action 的中文名，用于「上次动作」与 action.result toast。 */
+internal fun actionLabel(action: String?): String = when (action) {
+    "send_message" -> "发送消息"
+    "cancel" -> "停止任务"
+    "approve" -> "批准"
+    "reject" -> "拒绝"
+    "answer" -> "回答"
+    "new_task" -> "新建任务"
+    "refresh" -> "刷新"
+    null, "" -> "动作"
+    else -> action
+}
 
 /** 全局不可变 UI 状态，由 AppStore 整体替换。 */
 @Immutable

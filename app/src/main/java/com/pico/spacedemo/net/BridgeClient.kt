@@ -14,13 +14,14 @@ import okhttp3.WebSocket
 import okhttp3.WebSocketListener
 import org.json.JSONObject
 import java.util.UUID
+import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.TimeUnit
 
 /**
  * Spatial Bridge WebSocket 客户端（单例）。
  *
  * 职责：
- * - 连接 [BridgeConfig.WS_URL]，解析服务端帧（解析逻辑复用 [Protocol]）。
+ * - 连接 [BridgeConfig.wsUrl]，解析服务端帧（解析逻辑复用 [Protocol]）。
  * - 断线按 [BridgeConfig.RECONNECT_BASE_MS] 指数退避重连。
  * - 连接失败 [BridgeConfig.DEMO_FALLBACK_MS] 后自动进入内置演示模式（[DemoData]）。
  * - 每 20s 发送 ping；每 15s 检查，连接中 45s 收不到任何服务端帧则主动断开重连。
@@ -54,6 +55,15 @@ object BridgeClient {
     private var reconnectAttempt = 0
     private var fallbackToken = 0
     private var fallbackPending = false
+
+    /** 设置页触发重连后，用首条连接成功/失败 toast 反馈结果。 */
+    private var reconnectToastPending = false
+
+    /** 已发出、等待 action.result 的动作 id → action 名。 */
+    private val pendingActions = ConcurrentHashMap<String, String>()
+
+    /** 内部动作（如 action 成功后的自动 refresh）的 id；结果不覆盖用户可见反馈。 */
+    private val silentActions = ConcurrentHashMap.newKeySet<String>()
 
     @Volatile
     private var connected = false
@@ -112,9 +122,41 @@ object BridgeClient {
         openSocket()
     }
 
-    /** 重新拉取会话列表（演示模式下刷新本地演示数据）。 */
-    fun refresh() {
-        sendAction("refresh")
+    /**
+     * 设置页保存后立即重连：关闭旧 socket、清掉退避/看门狗/演示状态，
+     * 从 0 开始重新建连，无需等待下一次退避或 App 重启。
+     */
+    @Synchronized
+    fun reconnect() {
+        generation++
+        mainHandler.removeCallbacks(pingRunnable)
+        mainHandler.removeCallbacks(reconnectRunnable)
+        mainHandler.removeCallbacks(watchdogRunnable)
+        socket?.close(1000, "settings changed")
+        socket = null
+        connected = false
+        started = false
+        reconnectAttempt = 0
+        fallbackToken++
+        fallbackPending = false
+        reconnectToastPending = true
+        // 保留当前画面，避免重连的 10s 内变成空白；live 的 hello/snapshot 会全量覆盖。
+        stopDemo(clearData = false)
+        AppStore.setError(null)
+        AppStore.setConnection(ConnectionStatus.CONNECTING)
+        Log.i(TAG, "reconnect requested, target=${BridgeConfig.wsUrl}")
+        connect()
+    }
+
+    /**
+     * 重新拉取会话列表。
+     *
+     * @param auto true 表示动作成功后的内部刷新：演示循环不重置，
+     *   且其 action.result 不覆盖用户可见的「上次动作」与 toast。
+     */
+    fun refresh(auto: Boolean = false) {
+        val payload = if (auto) JSONObject().put("source", "auto") else null
+        sendActionInternal(action = "refresh", payload = payload, silent = auto)
     }
 
     /**
@@ -122,8 +164,18 @@ object BridgeClient {
      *
      * @return 本次动作 id，便于和服务端 action.result 对齐。
      */
-    fun sendAction(action: String, agentId: String? = null, payload: JSONObject? = null): String {
+    fun sendAction(action: String, agentId: String? = null, payload: JSONObject? = null): String =
+        sendActionInternal(action = action, agentId = agentId, payload = payload, silent = false)
+
+    private fun sendActionInternal(
+        action: String,
+        agentId: String? = null,
+        payload: JSONObject? = null,
+        silent: Boolean = false,
+    ): String {
         val id = UUID.randomUUID().toString()
+        pendingActions[id] = action
+        if (silent) silentActions.add(id)
 
         if (demoActive || !connected) {
             if (!demoActive) enterDemoIfNeeded()
@@ -133,14 +185,25 @@ object BridgeClient {
 
         val current = socket
         if (current == null) {
-            AppStore.applyActionResult(id, false, "WebSocket 不可用")
+            finishAction(id, false, "WebSocket 不可用")
             return id
         }
         val sent = current.send(Protocol.actionJson(id, action, agentId, payload))
         if (!sent) {
-            AppStore.applyActionResult(id, false, "动作发送失败")
+            finishAction(id, false, "动作发送失败")
         }
         return id
+    }
+
+    /**
+     * action.result 的统一入口：更新「上次动作」、toast 成功/失败原因，
+     * 成功后自动 refresh（refresh 自身除外，避免循环）。
+     */
+    fun finishAction(id: String, ok: Boolean, error: String?) {
+        val action = pendingActions.remove(id)
+        if (silentActions.remove(id)) return
+        AppStore.applyActionResult(id = id, action = action, ok = ok, error = error)
+        if (ok && action != null && action != "refresh") refresh(auto = true)
     }
 
     // region 连接生命周期
@@ -148,7 +211,7 @@ object BridgeClient {
     private fun openSocket() {
         if (connected) return
         val gen = ++generation
-        val request = Request.Builder().url(BridgeConfig.WS_URL).build()
+        val request = Request.Builder().url(BridgeConfig.wsUrl).build()
         socket = httpClient.newWebSocket(request, createListener(gen))
     }
 
@@ -212,11 +275,15 @@ object BridgeClient {
 
         AppStore.setConnection(ConnectionStatus.CONNECTED)
         AppStore.setError(null)
+        if (reconnectToastPending) {
+            reconnectToastPending = false
+            AppStore.showToast("success", "已连接到 PC 桥")
+        }
         webSocket.send(Protocol.helloJson())
 
         mainHandler.removeCallbacks(pingRunnable)
         mainHandler.postDelayed(pingRunnable, PING_INTERVAL_MS)
-        Log.i(TAG, "connected to ${BridgeConfig.WS_URL}")
+        Log.i(TAG, "connected to ${BridgeConfig.wsUrl}")
     }
 
     /** 只要收到任意合法帧就认为链路可用（兼容服务端未发 hello 的情况）。 */
@@ -245,6 +312,11 @@ object BridgeClient {
         connected = false
         socket = null
         lastFrameAt = 0L
+
+        if (reconnectToastPending) {
+            reconnectToastPending = false
+            AppStore.showToast("error", "连接失败：$reason")
+        }
 
         if (demoActive) {
             AppStore.setError(null)

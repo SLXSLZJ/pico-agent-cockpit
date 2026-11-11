@@ -3,8 +3,10 @@ package com.pico.spacedemo
 import androidx.compose.ui.unit.dp
 import com.pico.spacedemo.content.AgentBoardPage
 import com.pico.spacedemo.content.AgentDetailPage
+import com.pico.spacedemo.content.SettingsPage
 import com.pico.spacedemo.content.WalletPage
 import com.pico.spatial.ui.design.PicoTheme
+import com.pico.spatial.ui.design.windows.SnackbarHost
 import com.pico.spatial.ui.foundation.dsl.DefaultWindowContainer
 import com.pico.spatial.ui.foundation.dsl.Form
 import com.pico.spatial.ui.foundation.dsl.Placement
@@ -22,7 +24,11 @@ fun mainApp(scope: SpatialAppScope) =
     with(scope) {
         DefaultWindowContainer {
             PicoTheme {
-                AgentDetailPage()
+                // SnackbarHost 负责展示 action.result / 设置保存等 toast；
+                // PicoTheme 自身不包含 host，需要显式包裹。
+                SnackbarHost {
+                    AgentDetailPage()
+                }
             }
         }
         WindowContainer(
@@ -51,6 +57,21 @@ fun mainApp(scope: SpatialAppScope) =
         ) {
             PicoTheme {
                 WalletPage()
+            }
+        }
+        // 设置窗口不自动打开；主窗动作栏「设置」按钮通过 navigator 打开。
+        WindowContainer(
+            id = "Settings",
+            form = Form.Planar,
+            defaultSize = WindowContainerSize(width = 720.dp, height = 560.dp),
+            placement = {
+                containers.firstOrNull { it.id == MAIN_WINDOW_ID }
+                    ?.let { Placement.top(it) }
+                    ?: Placement.none()
+            },
+        ) {
+            PicoTheme {
+                SettingsPage()
             }
         }
     }

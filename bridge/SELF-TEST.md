@@ -1,7 +1,7 @@
-# Bridge 自测证据（2026-11-11，第二版）
+# Bridge 自测证据（2026-11-11，第三版：+ Claude Code / Codex 只读适配）
 
 环境：Windows，Node.js 24.15.0，DSH 桌面版 0.2.2-rc.1（`http://127.0.0.1:10039`）。
-测试实例端口：桥 `18765`（live/审批）、`18766`（事件流断开演练）；**8765 上用户正在运行的 live 桥全程未停止、未改进程、未发送任何动作**。
+测试实例端口：桥 `18765`（live/审批/双源只读）、`18766`（事件流断开与三源合并/降级演练）；**8765 上用户正在运行的 live 桥全程未停止、未改进程、未发送任何动作**。
 以下输出来自 `node test-client.js`、桥进程 stdout 和隔离探针；**未包含** cookie / secret / token 值（日志与输出扫描无命中）。原始控制台日志只留在本机 `%TEMP%`，未入库。
 
 ## 1. Demo 模式（`--mode demo`）
@@ -224,3 +224,139 @@ live snapshot 的 `account.usageToday`：
 - 桥日志仅包含：鉴权方式、DSH 版本/地址、会话数量与 running 数、账户字段是否存在、动作名与 agentId、事件流状态；不包含 prompt 文本与凭据。
 - 本轮 18765/18766/18767 测试实例均已关闭；8765 上用户 live 桥未触碰。
 - 隔离会话 `session-096b68ec-6f71-47f3-9cd9-3057b04b5a90` 及其 `%TEMP%\agent-cockpit-approval` 目录保留作证据，可按需手动清理。
+
+## 8. 第二周：Claude Code / Codex 只读适配（2026-11-11）
+
+环境：Node 24.15.0（`zlib.zstdDecompressSync` 可用）；本机 `~/.claude` 19 个会话 JSONL + 1 条 `sessions/*.json` 元数据；`~/.codex` 40 个 rollout（全部 `.zst`，去重后 39 个 thread）。以下只保留截断标题与 `lastOutput` 字符数，不打印 prompt 全文、cookie 或 token；8765 用户 live 桥全程未停止、未重启、未发送动作。
+
+### 8.1 适配器直读（`node test-sources.js`）
+
+```text
+[test-sources] claude: connected=true count=19 scan=101ms statuses={"done":18,"idle":1} lastError=null
+[test-sources]   - claude-code:a1bee765-1f84-4670-9017-3c924423b663 | done | Troubleshoot ccswitch DeepSeek Codex set… | outChars=601 | in=195294 out=100841 cache=2281088
+[test-sources]   - claude-code:3915130e-64ac-4447-9b80-1b205c9ce4f4 | done | Explain why desktop icons rearranged | outChars=601 | in=59412 out=3364 cache=0
+[test-sources]   - claude-code:6b99a94e-b4ed-4848-bd61-18732cd4d9cf | done | Analyze Python experiments to text file | outChars=601 | in=129898 out=43745 cache=1131136
+[test-sources] codex: connected=true count=39 scan=793ms statuses={"done":39} lastError=null
+[test-sources]   - codex:01a09327-6a31-7341-a00a-fba8f5e728e8 | done | 我打算让你在stm31f103c8t6这个芯片上开发一个简单的stm32项目，我… | outChars=601 | in=867676 out=387782 cache=97221120
+[test-sources]   - codex:01a06c56-b635-71c1-9482-99f3e32e55fb | done | 中医问诊for艾灸 | outChars=323 | in=2670142 out=429537 cache=103298560
+[test-sources]   - codex:01a08bba-7ef6-7883-bd08-531aebca86ef | done | 时之笛移植（3） | outChars=601 | in=1923110 out=865366 cache=395315456
+[test-sources] summary: {"ok":true,"sources":{"claude":{"connected":true,"count":19,"statuses":{"done":18,"idle":1},"lastError":null},"codex":{"connected":true,"count":39,"statuses":{"done":39},"lastError":null}}}
+```
+
+### 8.2 只读双源桥（18765，`--sources claude,codex`）
+
+```powershell
+node src/index.js --mode live --sources claude,codex --host 127.0.0.1 --port 18765 --token dev-token --source-poll-ms 1500
+```
+
+```json
+{"ok":true,"mode":"live","uptime":3,"dshVersion":"unknown","dsh":{"version":"unknown","connected":false},"events":{"connected":false,"lastEventAt":null,"lastReadyAt":null,"reconnectAttempts":0,"maxAttempts":0,"retryDelayMs":0,"nextRetryAt":null,"exhausted":false,"lastError":"DSH source disabled"},"sources":{"dsh":{"enabled":false,"connected":false,"version":"unknown","lastEventAt":null,"count":0,"lastError":null},"claude":{"enabled":true,"connected":true,"lastEventAt":1794394916443,"lastError":null,"count":19},"codex":{"enabled":true,"connected":true,"lastEventAt":1794394916445,"lastError":null,"count":39}},"degraded":false,"at":1794394917063}
+```
+
+```text
+[test-client] snapshot: agents=58 account=no at=1794394917878
+[test-client] sources: codex=39 claude-code=19
+[test-client]   - claude-code:a1bee765-1f84-4670-9017-3c924423b663 | done | Troubleshoot ccswitch De in=195294 out=100841 cache=2281088
+[test-client]   - claude-code:3915130e-64ac-4447-9b80-1b205c9ce4f4 | done | Explain why desktop icon in=59412 out=3364 cache=0
+[test-client]   - claude-code:6b99a94e-b4ed-4848-bd61-18732cd4d9cf | done | Analyze Python experimen in=129898 out=43745 cache=1131136
+[test-client] summary: {"trigger":"read-only","ok":true,"hello":true,"snapshotAgents":58,"snapshotSources":{"codex":39,"claude-code":19},"account":false,"pong":true,"action":null,"errors":[]}
+```
+
+```text
+[test-client] sources: codex=39 claude-code=19
+[test-client]   - codex:01a09327-6a31-7341-a00a-fba8f5e728e8 | done | 我打算让你在stm31f103c8t6这个芯片上 in=867676 out=387782 cache=97221120
+[test-client]   - codex:01a06c56-b635-71c1-9482-99f3e32e55fb | done | 中医问诊for艾灸 in=2670142 out=429537 cache=103298560
+[test-client]   - codex:01a08bba-7ef6-7883-bd08-531aebca86ef | done | 时之笛移植（3） in=1923110 out=865366 cache=395315456
+[test-client] summary: {"trigger":"read-only","ok":true,"hello":true,"snapshotAgents":58,"snapshotSources":{"codex":39,"claude-code":19},"account":false,"pong":true,"action":null,"errors":[]}
+```
+
+### 8.3 三源合并（18766，`--sources dsh,claude,codex`）
+
+```json
+{"ok":true,"mode":"live","uptime":4,"dshVersion":"0.2.2-rc.1","dsh":{"version":"0.2.2-rc.1","connected":true},"events":{"connected":true,"lastEventAt":1794394928558,"lastReadyAt":1794394928558,"reconnectAttempts":0,"maxAttempts":50,"retryDelayMs":1000,"nextRetryAt":null,"exhausted":false,"lastError":null},"sources":{"dsh":{"enabled":true,"connected":true,"version":"0.2.2-rc.1","lastEventAt":1794394928558,"count":220,"lastError":null},"claude":{"enabled":true,"connected":true,"lastEventAt":1794394933026,"lastError":null,"count":19},"codex":{"enabled":true,"connected":true,"lastEventAt":1794394933028,"lastError":null,"count":39}},"degraded":false,"at":1794394933523}
+```
+
+```text
+[test-client] snapshot: agents=278 account=yes
+[test-client] sources: dsh=220 codex=39 claude-code=19
+[test-client] summary: {"snapshotAgents":278,"snapshotSources":{"dsh":220,"codex":39,"claude-code":19},"account":true,...}
+```
+
+### 8.4 DSH 不可用，文件源照常工作（18766）
+
+```powershell
+node src/index.js --mode live --sources dsh,claude --host 127.0.0.1 --port 18766 --token dev-token `
+  --dsh-url http://127.0.0.1:19999 --credentials C:\definitely-missing\credentials.yaml
+```
+
+桥日志：
+
+```text
+[live] DSH unavailable (credentials-missing); continuing with read-only sources: claude
+[claude] scan ok: 19 agents (19 updated, 0 removed)
+[server] listening on ws://127.0.0.1:18766/ws (mode live)
+```
+
+```json
+{"ok":true,"mode":"live","uptime":3,"dshVersion":"unknown","dsh":{"version":"unknown","connected":false},"events":{"connected":false,...},"sources":{"dsh":{"enabled":true,"connected":false,"version":"unknown","lastEventAt":null,"count":0,"lastError":"DSH credentials not found at C:\\definitely-missing\\credentials.yaml (ENOENT); pass --dsh-token <launch-url-or-token> instead"},"claude":{"enabled":true,"connected":true,"lastEventAt":1794394945029,"lastError":null,"count":19},"codex":{"enabled":false,"connected":false,"lastEventAt":null,"count":0,"lastError":null}},"degraded":true,"at":1794394945608}
+```
+
+```text
+[test-client] snapshot: agents=19 account=no at=1794394947118
+[test-client] sources: claude-code=19
+[test-client] summary: {"trigger":"read-only","ok":true,"hello":true,"snapshotAgents":19,"snapshotSources":{"claude-code":19},"account":false,"pong":true,"action":null,"errors":[]}
+```
+
+### 8.5 1–2s 轮询 / 差分（合成 fixture，不用用户数据）
+
+fixture：`%TEMP%\pico-bridge-fixture\claude\|codex`，桥以 `--source-poll-ms 1000` 启动；测试客户端先收到 2 个 agent，随后向 Claude JSONL 追加一条 assistant、向 Codex rollout 追加 `task_started` + `token_usage_record`：
+
+```text
+[test-client] snapshot: agents=2 account=no
+[test-client] sources: codex=1 claude-code=1
+[test-client]   - codex:fixture-thread-1 | done | fixture codex prompt in=60 out=20 cache=40
+[test-client]   - claude-code:fixture-session-1 | done | Fixture Claude Task in=12 out=4 cache=3
+[test-client] agent.updated: claude-code:fixture-session-1 -> done out="fixture second answer appended"
+[test-client] agent.updated: codex:fixture-thread-1 -> running out="fixture codex answer"
+[test-client] summary: {"snapshotAgents":2,"snapshotSources":{"codex":1,"claude-code":1},"errors":[]}
+```
+
+删除 Codex rollout 后：
+
+```text
+[test-client] snapshot: agents=2 ...
+[test-client]   - codex:fixture-thread-1 | running | fixture codex prompt in=90 out=30 cache=60
+[test-client] agent.removed: codex:fixture-thread-1
+```
+
+### 8.6 只读动作拒绝
+
+```text
+[test-client] -> action send_message agent=codex:01a09327-... payload={"text":"nope"}
+[test-client] action.result ok=false error=agent codex:01a09327-... is from the read-only codex source; actions are not supported
+```
+
+### 8.7 读取失败降级
+
+- 损坏的 `rollout-*.jsonl.zst`（内容不是 zstd）：
+
+  ```text
+  agents 0 health {"enabled":true,"connected":false,"lastEventAt":1794394813904,"lastError":"1 issue(s): rollout:ZSTD_error_prefix_unknown"}
+  ```
+
+- 缺失 home（`--claude-home C:\definitely-missing\claude`）：
+
+  ```text
+  [claude] scan degraded (1 issue(s): home-not-found:C:\definitely-missing\claude)
+  [claude] initial scan: 0 agents (degraded)
+  ```
+
+  桥仍返回 200 / WS snapshot（0 agents），`degraded:true`；重复轮询不会重复刷同一条错误日志。
+
+- demo 回归：`/health` 无 `sources` 字段，snapshot 3 个 `source=mock` agent + account，动作回执正常。
+
+### 8.8 清理与安全
+
+- 本轮 18765 / 18766 测试实例均已关闭（端口无监听）；8765 用户 live 桥未触碰，`/health` 仍 200。
+- 合成 fixture、临时测试脚本位于 `%TEMP%`，测试后已删除；未写入仓库。
+- 新增/修改文件扫描无 `v1.` cookie 载荷、无 `sk-`/API key 字面量、无 cookie/secret 打印；`/health.sources.*.lastError` 仅错误码/路径。

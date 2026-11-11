@@ -19,6 +19,8 @@
  *   --payload <json>    optional action payload JSON object
  *   --payload-file <p>  optional action payload JSON read from a file (avoids shell quoting)
  *   --watch <ms>        keep listening after action.result (default: 0 read-only, 6000 with action)
+ *   --source <name>     only print agents with this source (dsh|claude-code|codex|mock)
+ *   --agents <n>        max agents printed per snapshot (default 3)
  *   --quiet             only print the final summary
  * No cookie/token from DSH ever passes through this client.
  */
@@ -44,6 +46,8 @@ function parseArgs(argv) {
 
 const args = parseArgs(process.argv.slice(2));
 const quiet = args.quiet === true;
+const sourceFilter = typeof args.source === 'string' ? args.source : '';
+const printLimit = Math.max(0, Number(args.agents ?? 3) || 0);
 const withAction = typeof args.action === 'string' && args.action.length > 0;
 const watchMs = Number(args.watch ?? (withAction ? 6000 : 300));
 const url = new URL(typeof args.url === 'string' ? args.url : DEFAULT_URL);
@@ -66,7 +70,7 @@ if (typeof args['payload-file'] === 'string') {
   }
 }
 
-const state = { hello: false, snapshot: false, snapshotAgents: 0, account: false, actionResult: null, actionSent: false, pong: false, errors: [] };
+const state = { hello: false, snapshot: false, snapshotAgents: 0, snapshotSources: {}, account: false, actionResult: null, actionSent: false, pong: false, errors: [] };
 const deadline = setTimeout(() => finish('timeout'), 20_000);
 
 const WebSocket = (await import('ws')).default;
@@ -99,13 +103,22 @@ socket.on('message', (data) => {
     }
     case 'snapshot': {
       state.snapshot = true;
-      state.snapshotAgents = Array.isArray(frame.agents) ? frame.agents.length : 0;
+      const agents = Array.isArray(frame.agents) ? frame.agents : [];
+      state.snapshotAgents = agents.length;
+      state.snapshotSources = {};
+      for (const agent of agents) {
+        const source = String(agent.source ?? 'unknown');
+        state.snapshotSources[source] = (state.snapshotSources[source] ?? 0) + 1;
+      }
       if (frame.account) state.account = true;
       print(`[test-client] snapshot: agents=${state.snapshotAgents} account=${frame.account ? 'yes' : 'no'} at=${frame.at}`);
-      for (const agent of (frame.agents ?? []).slice(0, 3)) {
+      print(`[test-client] sources: ${Object.entries(state.snapshotSources).map(([source, count]) => `${source}=${count}`).join(' ') || 'none'}`);
+      const visible = sourceFilter ? agents.filter((agent) => agent.source === sourceFilter) : agents;
+      for (const agent of visible.slice(0, printLimit)) {
         const title = String(agent.title ?? '').slice(0, 24);
         const pending = Array.isArray(agent.pending) ? ` pending=${agent.pending.length}` : '';
-        print(`[test-client]   - ${agent.id} | ${agent.status} | ${title}${pending}`);
+        const usage = agent.usage ? ` in=${agent.usage.inputTokens ?? 0} out=${agent.usage.outputTokens ?? 0} cache=${agent.usage.cacheReadTokens ?? 0}` : '';
+        print(`[test-client]   - ${agent.id} | ${agent.status} | ${title}${pending}${usage}`);
       }
       if (withAction && !state.actionSent) sendAction();
       break;
@@ -185,6 +198,7 @@ function finish(trigger) {
     ok,
     hello: state.hello,
     snapshotAgents: state.snapshotAgents,
+    snapshotSources: state.snapshotSources,
     account: state.account,
     pong: state.pong,
     action: withAction ? { requested: args.action, received: Boolean(state.actionResult), ok: state.actionResult?.ok === true } : null,

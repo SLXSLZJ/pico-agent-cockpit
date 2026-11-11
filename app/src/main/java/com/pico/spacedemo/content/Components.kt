@@ -15,6 +15,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -24,10 +25,13 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.pico.spacedemo.data.Agent
 import com.pico.spacedemo.data.AgentStatus
+import com.pico.spacedemo.data.AppStore
 import com.pico.spacedemo.data.ConnectionStatus
 import com.pico.spatial.ui.design.LinearProgressIndicator
+import com.pico.spatial.ui.design.NumberBadge
 import com.pico.spatial.ui.design.PicoTheme
 import com.pico.spatial.ui.design.Text
+import com.pico.spatial.ui.design.windows.LocalSnackbarHostState
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
@@ -109,6 +113,73 @@ internal fun FilterChip(
             color = contentColor,
             style = PicoTheme.typography.labelSmall,
         )
+    }
+}
+
+// endregion
+
+// region 反馈 / 演示提示
+
+/**
+ * 把 [AppStore] 里的 lastToast 接到 PICO SnackbarHost。
+ * 必须放在 [com.pico.spatial.ui.design.windows.SnackbarHost] 的内容里。
+ */
+@Composable
+internal fun SnackToastEffect() {
+    val snackbar = LocalSnackbarHostState.current
+    val toast = AppStore.state.lastToast
+    LaunchedEffect(toast?.seq) {
+        val message = toast ?: return@LaunchedEffect
+        snackbar.show(message = message.text)
+    }
+}
+
+/** 主窗顶部的演示模式提示卡。 */
+@Composable
+internal fun DemoModeBanner() {
+    val accent = PicoTheme.colorScheme.alert
+    val shape = RoundedCornerShape(14.dp)
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clip(shape)
+            .background(accent.copy(alpha = 0.12f))
+            .border(1.dp, accent.copy(alpha = 0.35f), shape)
+            .padding(horizontal = 14.dp, vertical = 10.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(10.dp),
+    ) {
+        Box(Modifier.size(8.dp).clip(CircleShape).background(accent))
+        Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+            Text(
+                text = "演示模式：未连接 PC 桥，以下为内置数据",
+                color = accent,
+                style = PicoTheme.typography.titleSmall,
+            )
+            Text(
+                text = "点击「刷新」可重置演示状态（运行中 → 待批准 → 已完成 → 空闲）。",
+                color = PicoTheme.colorScheme.labelSecondary,
+                style = PicoTheme.typography.bodySmall,
+            )
+        }
+    }
+}
+
+/** 看板卡片的待办数量徽标。 */
+@Composable
+internal fun PendingBadge(count: Int, modifier: Modifier = Modifier) {
+    if (count <= 0) return
+    Row(
+        modifier = modifier,
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(4.dp),
+    ) {
+        Text(
+            text = "待办",
+            color = statusColor(AgentStatus.WAITING_APPROVAL),
+            style = PicoTheme.typography.labelSmall,
+        )
+        NumberBadge(number = count, threshold = 99)
     }
 }
 
@@ -219,10 +290,7 @@ internal fun AgentCard(
                 overflow = TextOverflow.Ellipsis,
             )
             if (agent.pending.isNotEmpty()) {
-                Pill(
-                    text = "待办 ${agent.pending.size}",
-                    color = statusColor(AgentStatus.WAITING_APPROVAL),
-                )
+                PendingBadge(agent.pending.size)
             }
             StatusPill(agent.status)
         }
