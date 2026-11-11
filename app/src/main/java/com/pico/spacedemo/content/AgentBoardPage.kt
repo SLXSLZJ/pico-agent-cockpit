@@ -41,6 +41,21 @@ private fun BoardFilter.matches(agent: Agent): Boolean = when (this) {
     BoardFilter.MIGRATION -> agent.status.isUnavailable
 }
 
+/** 来源筛选：多 Agent 合并后按 DSH / Codex / Claude Code 分组查看。 */
+private enum class SourceFilter(val label: String) {
+    ALL("全部"),
+    DSH("DeepSeek Harness"),
+    CODEX("Codex"),
+    CLAUDE("Claude Code"),
+}
+
+private fun SourceFilter.matches(agent: Agent): Boolean = when (this) {
+    SourceFilter.ALL -> true
+    SourceFilter.DSH -> agent.source == "dsh"
+    SourceFilter.CODEX -> agent.source == "codex"
+    SourceFilter.CLAUDE -> agent.source == "claude-code"
+}
+
 /**
  * Agent 看板：活跃 / 全部 / 需迁移三档筛选 + 60 条一页的增量加载。
  *
@@ -52,10 +67,12 @@ fun AgentBoardPage() {
     val state = AppStore.state
     val selectedId = state.selectedAgent?.id
     var filter by remember { mutableStateOf(BoardFilter.ACTIVE) }
-    var visibleCount by remember(filter) { mutableStateOf(PAGE_SIZE) }
+    var sourceFilter by remember { mutableStateOf(SourceFilter.ALL) }
+    var visibleCount by remember(filter, sourceFilter) { mutableStateOf(PAGE_SIZE) }
 
     val activeCount = state.agents.count { it.status.isActive }
-    val filtered = state.agents.filter { filter.matches(it) }
+    val sourceFiltered = state.agents.filter { sourceFilter.matches(it) }
+    val filtered = sourceFiltered.filter { filter.matches(it) }
     val shown = filtered.take(visibleCount)
     val remaining = filtered.size - shown.size
 
@@ -84,6 +101,27 @@ fun AgentBoardPage() {
         }
 
         Divider()
+
+        // 来源筛选：全部 / DeepSeek Harness / Codex / Claude Code
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Text(
+                text = "来源",
+                color = PicoTheme.colorScheme.labelTertiary,
+                style = PicoTheme.typography.bodySmall,
+            )
+            SourceFilter.entries.forEach { option ->
+                val count = state.agents.count { option.matches(it) }
+                FilterChip(
+                    text = "${option.label} $count",
+                    selected = sourceFilter == option,
+                    onClick = { sourceFilter = option },
+                )
+            }
+        }
 
         Row(
             modifier = Modifier.fillMaxWidth(),
@@ -119,7 +157,7 @@ fun AgentBoardPage() {
         }
 
         if (filtered.isEmpty()) {
-            EmptyCard("「${filter.label}」筛选下暂无 Agent。")
+            EmptyCard("「${sourceFilter.label} / ${filter.label}」筛选下暂无 Agent。")
             return@Column
         }
 
