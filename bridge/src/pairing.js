@@ -19,7 +19,8 @@ import path from 'node:path';
 
 export const DISCOVERY_SERVICE = 'pico-agent-bridge';
 export const DEFAULT_DISCOVERY_PORT = 8766;
-const PIN_TTL_MS = 10 * 60 * 1000;
+const PIN_TTL_MS = 30 * 60 * 1000;
+const PIN_REFRESH_TICK_MS = 15_000;
 const MAX_PIN_ATTEMPTS = 8;
 const DEVICES_VERSION = 1;
 
@@ -57,6 +58,21 @@ export class PairingManager {
     this.pin = /^\d{4}$/.test(String(pin ?? '')) ? String(pin) : randomPin();
     this.pinExpiresAt = Date.now() + this.pinTtlMs;
     this.attempts = 0;
+    // 配对码过期后自动换新并在控制台打印，避免用户看着旧码一直失败。
+    this._refreshTimer = setInterval(() => this._refreshIfExpired(), PIN_REFRESH_TICK_MS);
+    if (this._refreshTimer.unref) this._refreshTimer.unref();
+  }
+
+  /** 过期自动换码；控制台会打印新码，无需重启桥。 */
+  _refreshIfExpired() {
+    if (Date.now() < this.pinExpiresAt) return;
+    this.log('[pair] 配对码已过期，自动生成新配对码（无需重启桥）');
+    this.rotatePin();
+  }
+
+  stop() {
+    if (this._refreshTimer) clearInterval(this._refreshTimer);
+    this._refreshTimer = null;
   }
 
   get pinInfo() {
@@ -108,11 +124,13 @@ export class PairingManager {
   pair(request = {}) {
     const now = Date.now();
     if (now > this.pinExpiresAt) {
+      this.log('[pair] 收到已过期的配对码，已生成新的配对码');
+      this.rotatePin();
       return {
         ok: false,
         status: 400,
         error: 'pin_expired',
-        message: '配对码已过期，请在 PC 桥窗口查看新的 4 位配对码',
+        message: '配对码已过期，PC 桥窗口已打印新的 4 位配对码，请查看最新一行',
       };
     }
     if (this.attempts >= MAX_PIN_ATTEMPTS) {

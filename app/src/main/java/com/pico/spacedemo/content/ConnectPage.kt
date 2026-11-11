@@ -178,7 +178,7 @@ fun ConnectPage(onClose: () -> Unit = {}) {
 
         SurfaceCard {
             Text(
-                text = "① 在 PC 上启动 PicoAgentBridge，桥窗口会显示 4 位配对码（10 分钟有效，每次配对后自动轮换）。",
+                text = "① 在 PC 上启动 PicoAgentBridge，桥窗口会显示 4 位配对码（30 分钟有效，每次配对后自动轮换；过期会自动生成新码并打印）。",
                 color = PicoTheme.colorScheme.labelSecondary,
                 style = PicoTheme.typography.bodySmall,
             )

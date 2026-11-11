@@ -312,7 +312,7 @@ object PairingClient {
         val message = json?.optString("message", "").orEmpty().trim()
         return when (error) {
             "invalid_pin" -> "配对码错误，请核对 PC 桥窗口里的 4 位数字"
-            "pin_expired" -> "配对码已过期，请在 PC 桥窗口查看新的 4 位配对码"
+            "pin_expired" -> "配对码已过期（桥已自动生成新码），请查看 PC 桥窗口最新一行"
             "too_many_attempts" -> "配对码尝试次数过多，请重启 PC 桥或等待新的配对码"
             "pairing_disabled" -> "此桥未启用配对，请用「手动输入 IP」填写 token"
             "invalid_body" -> "配对请求格式错误，请升级 App 或 PC 桥"

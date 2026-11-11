@@ -1326,6 +1326,7 @@ async function main() {
     stopping = true;
     log(`[main] ${signal} received, shutting down`);
     discovery?.stop();
+    pairing?.stop();
     await server.stop();
     await engine.stop();
     process.exitCode = 0;

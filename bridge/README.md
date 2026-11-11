@@ -261,7 +261,8 @@ node test-client.js --url "ws://127.0.0.1:18769/ws?token=$($pair.token)"
 node -e "const d=require('node:dgram').createSocket('udp4');d.on('message',(m)=>console.log(m.toString()));d.bind(()=>{d.send(JSON.stringify({service:'pico-agent-bridge',type:'probe',protocol:1}),18770,'127.0.0.1')})"
 ```
 
-安全规则：配对码 4 位、10 分钟、最多 8 次尝试、每次成功配对后轮换；设备 token 32 字节随机，
+安全规则：配对码 4 位、30 分钟、最多 8 次尝试、每次成功配对后轮换；过期后自动生成新码并打印；
+设备 token 32 字节随机，
 桥端只存 `sha256(token)` 到 `~/.pico-space-bridge/devices.json`；`/health.pairing` 只暴露设备数，
 不暴露配对码。`--no-pairing` 可关闭配对（只接受 `--token`）。
 
