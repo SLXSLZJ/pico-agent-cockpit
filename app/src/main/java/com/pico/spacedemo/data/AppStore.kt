@@ -77,9 +77,25 @@ object AppStore {
         current.copy(
             agents = agents,
             account = account ?: current.account,
-            selectedAgentId = current.selectedAgentId?.takeIf { id -> agents.any { it.id == id } },
+            selectedAgentId = selectionFor(agents, current.selectedAgentId),
             updatedAt = System.currentTimeMillis(),
         )
+    }
+
+    /**
+     * 选择优先级：新的待审批/待回答 Agent 优先浮到主窗（注意力路由），
+     * 否则保持用户当前选择；没有选择时落到第一个可用 Agent。
+     */
+    private fun selectionFor(agents: List<Agent>, currentId: String?): String? {
+        val current = agents.firstOrNull { it.id == currentId }
+        val pendingAgent = agents
+            .filter { it.pending.isNotEmpty() && !it.status.isUnavailable }
+            .minByOrNull { if (it.status == AgentStatus.WAITING_APPROVAL) 0 else 1 }
+        return when {
+            pendingAgent != null && current?.pending.isNullOrEmpty() -> pendingAgent.id
+            current != null -> current.id
+            else -> agents.firstOrNull { !it.status.isUnavailable }?.id
+        }
     }
 
     /**
@@ -102,7 +118,11 @@ object AppStore {
         } else {
             current.agents + agent
         }
-        current.copy(agents = agents, updatedAt = System.currentTimeMillis())
+        current.copy(
+            agents = agents,
+            selectedAgentId = selectionFor(agents, current.selectedAgentId),
+            updatedAt = System.currentTimeMillis(),
+        )
     }
 
     fun removeAgent(agentId: String) = dispatch { current ->
