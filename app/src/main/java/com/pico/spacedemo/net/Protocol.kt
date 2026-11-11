@@ -131,6 +131,7 @@ object Protocol {
             lastOutput = json.optJSONObject("lastOutput")?.let {
                 LastOutput(text = it.optString("text"), at = it.optLong("at"))
             },
+            lastUserInput = json.textOrNull("lastUserInput"),
             unavailableReason = json.textOrNull("unavailableReason"),
             usage = json.optJSONObject("usage")?.let(::parseUsage),
             capabilities = Capabilities(

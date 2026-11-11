@@ -149,6 +149,7 @@ object DemoData {
                             ?: TaskProgress(id = "task-${agent.id}", title = text))
                             .copy(title = text, progress = 0.2f),
                         lastOutput = LastOutput("已收到指令：$text", now),
+                        lastUserInput = text,
                         updatedAt = now,
                     )
                 }
@@ -316,6 +317,7 @@ object DemoData {
                 cwd = "D:\\work\\pico-space-2026",
                 currentTask = TaskProgress(id = "task-dsh-01", title = "运行测试套件", progress = 0.42f),
                 lastOutput = LastOutput("已定位失败用例：登录 token 刷新竞态", now - 40_000L),
+                lastUserInput = "请修复登录接口的空 token 处理，并补充回归测试。",
                 usage = Usage(
                     inputTokens = 128_400,
                     outputTokens = 32_100,
@@ -333,6 +335,7 @@ object DemoData {
                 cwd = "D:\\work\\pico-space-2026\\app",
                 currentTask = TaskProgress(id = "task-claude-02", title = "批量重命名与 lint 修复", progress = 0.6f),
                 lastOutput = LastOutput("已完成组件拆分，等待确认 lint 自动修复", now - 70_000L),
+                lastUserInput = "重构账户设置页组件，拆分为更小的可复用组件。",
                 usage = Usage(
                     inputTokens = 210_800,
                     outputTokens = 54_600,
@@ -350,6 +353,7 @@ object DemoData {
                 cwd = "D:\\work\\pico-space-2026\\scripts",
                 currentTask = TaskProgress(id = "task-codex-03", title = "编写 gradle 发布任务", progress = 0.18f),
                 lastOutput = LastOutput("已生成 build-release.sh 初稿", now - 110_000L),
+                lastUserInput = "生成 Release 构建脚本，包含签名与产物输出。",
                 usage = Usage(
                     inputTokens = 64_200,
                     outputTokens = 18_900,

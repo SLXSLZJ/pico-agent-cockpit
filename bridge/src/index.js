@@ -492,6 +492,7 @@ class LiveEngine {
       if (cached) {
         if (now - cached.at < CONTEXT_CACHE_MS) {
           this._applyContext(agent, cached.contextUsed, cached.contextWindow);
+          if (cached.lastUserInput) agent.lastUserInput = cached.lastUserInput;
           continue;
         }
         this._contextCache.delete(agent.id);
@@ -518,6 +519,13 @@ class LiveEngine {
       const modelSelection = projections?.values?.modelSelection;
       const model = modelSelection?.next?.model ?? modelSelection?.lastUsed?.model;
       if (model) this._modelBySession.set(sessionId, normalizeCostModel(model));
+      // session/list 的缓存投影通常不带 turnOutline；这里从实时 projections 补「最近一轮用户指令」。
+      const turns = Array.isArray(projections?.values?.turnOutline) ? projections.values.turnOutline : [];
+      const lastPrompt = turns[turns.length - 1]?.prompt;
+      const lastUserInput = typeof lastPrompt === 'string' && lastPrompt.trim()
+        ? clampText(lastPrompt, 600)
+        : undefined;
+      if (lastUserInput) agent.lastUserInput = lastUserInput;
       const pressure = projections?.values?.contextPressure;
       if (!pressure) continue;
       const contextUsed = Number(pressure.pressureTokens);
@@ -528,6 +536,7 @@ class LiveEngine {
         at: now,
         contextUsed: Math.max(0, Math.trunc(contextUsed)),
         contextWindow: Math.max(0, Math.trunc(contextWindow)),
+        lastUserInput,
       });
     }
   }

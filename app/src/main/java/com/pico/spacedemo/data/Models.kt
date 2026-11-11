@@ -107,6 +107,8 @@ data class Agent(
     val currentTask: TaskProgress? = null,
     val pending: List<Pending> = emptyList(),
     val lastOutput: LastOutput? = null,
+    /** 最近一轮用户指令（来自 DSH turnOutline），用于「最近对话」卡片。 */
+    val lastUserInput: String? = null,
     /** 不可用原因（如旧版会话待迁移），与「最近输出」区分。 */
     val unavailableReason: String? = null,
     val usage: Usage? = null,

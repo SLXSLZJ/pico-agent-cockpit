@@ -262,7 +262,34 @@ private fun AgentTaskCard(agent: Agent) {
 @Composable
 private fun AgentOutputCard(agent: Agent) {
     SurfaceCard {
-        SectionTitle("最近输出")
+        SectionTitle("最近对话")
+        val userInput = agent.lastUserInput?.ifBlank { null }
+        if (userInput != null) {
+            Text(
+                text = "你",
+                color = PicoTheme.colorScheme.labelTertiary,
+                style = PicoTheme.typography.labelSmall,
+            )
+            Text(
+                text = userInput,
+                color = PicoTheme.colorScheme.labelPrimary,
+                style = PicoTheme.typography.bodyMedium,
+                maxLines = 4,
+                overflow = TextOverflow.Ellipsis,
+            )
+            Text(
+                text = "Agent",
+                color = PicoTheme.colorScheme.labelTertiary,
+                style = PicoTheme.typography.labelSmall,
+            )
+        } else {
+            Text(
+                text = "暂无用户指令（历史会话可能未携带）",
+                color = PicoTheme.colorScheme.labelTertiary,
+                style = PicoTheme.typography.bodySmall,
+            )
+        }
+
         val output = agent.lastOutput?.text?.ifBlank { null }
         if (output == null) {
             Text(
