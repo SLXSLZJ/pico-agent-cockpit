@@ -164,4 +164,17 @@ object BridgeConfig {
         stored.edit()?.putBoolean("debug_open_connect", false)?.apply()
         return true
     }
+
+    /**
+     * 开发/验收辅助：预置 `debug_auto_pair_pin=1234` 时，连接页自动选择模拟器宿主机
+     * 并用该 PIN 发起配对，用于无手势环境下的端到端验收（读取一次后清除）。
+     */
+    @Synchronized
+    fun consumeDebugAutoPairPin(): String? {
+        val stored = prefs ?: return null
+        val pin = stored.getString("debug_auto_pair_pin", null)?.trim()
+        if (pin.isNullOrEmpty()) return null
+        stored.edit()?.remove("debug_auto_pair_pin")?.apply()
+        return pin
+    }
 }

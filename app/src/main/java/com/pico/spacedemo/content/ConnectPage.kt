@@ -16,6 +16,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -101,16 +102,17 @@ fun ConnectPage(onClose: () -> Unit = {}) {
         scanNote = "当前选中的是模拟器宿主机地址"
     }
 
-    fun pairNow() {
+    fun pairNow(pinOverride: String? = null) {
         val device = selected ?: return
-        if (pairing || pin.length != 4) return
+        val effectivePin = pinOverride ?: pin
+        if (pairing || effectivePin.length != 4) return
         pairing = true
         errorText = null
         infoText = "正在向 ${device.host}:${device.httpPort} 提交配对码…"
         PairingClient.pair(
             host = device.host,
             httpPort = device.httpPort,
-            pin = pin,
+            pin = effectivePin,
             onSuccess = { result ->
                 pairing = false
                 // 保存设备 token + 桥的 ws 端口，立即重连，不重启 App。
@@ -134,6 +136,14 @@ fun ConnectPage(onClose: () -> Unit = {}) {
                 infoText = null
             },
         )
+    }
+
+    // 开发/验收辅助：预置 PIN 时自动选择模拟器宿主机并完成一次真实配对。
+    LaunchedEffect(Unit) {
+        val debugPin = BridgeConfig.consumeDebugAutoPairPin() ?: return@LaunchedEffect
+        selectEmulator()
+        pin = debugPin
+        pairNow(debugPin)
     }
 
     val canPair = selected != null && pin.length == 4 && !pairing
