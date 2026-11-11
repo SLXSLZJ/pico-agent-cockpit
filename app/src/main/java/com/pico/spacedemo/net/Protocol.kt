@@ -195,7 +195,12 @@ object Protocol {
             UsageToday(
                 inputTokens = it.optLong("inputTokens"),
                 outputTokens = it.optLong("outputTokens"),
+                cacheReadTokens = it.optLong("cacheReadTokens"),
+                sessions = it.optInt("sessions"),
                 cost = it.optDouble("cost", 0.0),
+                costEstimate = if (it.isNull("costEstimate")) null else it.optDouble("costEstimate"),
+                costAvailable = it.optBoolean("costAvailable", false),
+                costNote = it.textOrNull("costNote"),
             )
         } ?: UsageToday(),
         updatedAt = json.optLong("updatedAt"),

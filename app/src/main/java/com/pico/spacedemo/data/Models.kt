@@ -146,7 +146,13 @@ data class BonusWallet(
 data class UsageToday(
     val inputTokens: Long = 0L,
     val outputTokens: Long = 0L,
+    val cacheReadTokens: Long = 0L,
+    val sessions: Int = 0,
     val cost: Double = 0.0,
+    /** 无官方计价时为 null；桥可用余额差额给出估算。 */
+    val costEstimate: Double? = null,
+    val costAvailable: Boolean = false,
+    val costNote: String? = null,
 ) {
     val totalTokens: Long get() = inputTokens + outputTokens
 }

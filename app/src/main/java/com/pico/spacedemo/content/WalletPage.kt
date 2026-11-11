@@ -31,6 +31,14 @@ fun WalletPage() {
     val account = state.account
     val pressureAgent = state.agents.maxByOrNull { it.usage?.contextRatio ?: 0f }
     val pressure = pressureAgent?.usage?.contextRatio ?: 0f
+    val hasContext = (pressureAgent?.usage?.contextWindow ?: 0L) > 0L
+    val usageToday = account?.usageToday
+    val costText = when {
+        usageToday?.costAvailable == true -> "¥${formatMoney(usageToday.cost)}"
+        usageToday?.costEstimate != null ->
+            "≈¥${formatMoney(usageToday.costEstimate)}（余额差额估算）"
+        else -> "—（暂无计价）"
+    }
 
     Column(
         modifier = Modifier
@@ -99,7 +107,12 @@ fun WalletPage() {
                     style = PicoTheme.typography.titleMedium,
                 )
                 Text(
-                    text = "今日花费 ${formatCost(account?.usageToday?.cost ?: 0.0)}",
+                    text = "今日花费 $costText",
+                    color = PicoTheme.colorScheme.labelTertiary,
+                    style = PicoTheme.typography.bodySmall,
+                )
+                Text(
+                    text = "今日 ${usageToday?.sessions ?: 0} 个会话",
                     color = PicoTheme.colorScheme.labelTertiary,
                     style = PicoTheme.typography.bodySmall,
                 )
@@ -111,28 +124,41 @@ fun WalletPage() {
                     color = PicoTheme.colorScheme.labelSecondary,
                     style = PicoTheme.typography.labelSmall,
                 )
-                Text(
-                    text = "${(pressure * 100).toInt()}%",
-                    color = PicoTheme.colorScheme.labelPrimary,
-                    style = PicoTheme.typography.titleMedium,
-                )
-                LinearProgressIndicator(
-                    progress = { pressure },
-                    modifier = Modifier.fillMaxWidth(),
-                )
-                Text(
-                    text = "${formatTokens(pressureAgent?.usage?.contextUsed ?: 0L)} / " +
-                        formatTokens(pressureAgent?.usage?.contextWindow ?: 0L),
-                    color = PicoTheme.colorScheme.labelTertiary,
-                    style = PicoTheme.typography.bodySmall,
-                )
-                Text(
-                    text = pressureAgent?.title ?: "—",
-                    color = PicoTheme.colorScheme.labelSecondary,
-                    style = PicoTheme.typography.bodySmall,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                )
+                if (!hasContext) {
+                    Text(
+                        text = "暂无数据",
+                        color = PicoTheme.colorScheme.labelTertiary,
+                        style = PicoTheme.typography.titleMedium,
+                    )
+                    Text(
+                        text = "运行中或最近活跃的会话才会返回上下文窗口",
+                        color = PicoTheme.colorScheme.labelTertiary,
+                        style = PicoTheme.typography.bodySmall,
+                    )
+                } else {
+                    Text(
+                        text = "${(pressure * 100).toInt()}%",
+                        color = PicoTheme.colorScheme.labelPrimary,
+                        style = PicoTheme.typography.titleMedium,
+                    )
+                    LinearProgressIndicator(
+                        progress = { pressure },
+                        modifier = Modifier.fillMaxWidth(),
+                    )
+                    Text(
+                        text = "${formatTokens(pressureAgent?.usage?.contextUsed ?: 0L)} / " +
+                            formatTokens(pressureAgent?.usage?.contextWindow ?: 0L),
+                        color = PicoTheme.colorScheme.labelTertiary,
+                        style = PicoTheme.typography.bodySmall,
+                    )
+                    Text(
+                        text = pressureAgent?.title ?: "—",
+                        color = PicoTheme.colorScheme.labelSecondary,
+                        style = PicoTheme.typography.bodySmall,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                }
             }
         }
 

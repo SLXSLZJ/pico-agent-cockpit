@@ -12,6 +12,7 @@
  *
  * demo mode needs no DSH: three scripted mock agents advance running -> waiting_* -> done.
  */
+import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { authenticate, AuthError, normalizeDshUrl, defaultCredentialsPath } from './auth.js';
@@ -30,6 +31,8 @@ const MERGE_MS = 100;
 const SNAPSHOT_MS = 30_000;
 const DEMO_STEP_MS = 4_000;
 const OUTPUT_ENRICH_LIMIT = 8;
+const CONTEXT_ENRICH_LIMIT = 6;
+const CONTEXT_CACHE_MS = 60_000;
 const DEFAULT_PRESET = 'minimal';
 const EVENT_MAX_ATTEMPTS = 50;
 const READ_ONLY_SOURCE_PREFIXES = ['claude-code:', 'codex:'];
@@ -60,6 +63,7 @@ class LiveEngine {
     this._handlers = new Set();
     this._outputCache = new Map();
     this._lastOutputAt = new Map();
+    this._contextCache = new Map();
     this._prevRunning = new Set();
     this._lastLogSignature = '';
     this._lastErrorCode = '';
@@ -334,6 +338,7 @@ class LiveEngine {
       agents = sortAgents(agents);
       const mapped = this.maxAgents > 0 ? agents.slice(0, this.maxAgents) : agents;
       await this._enrichOutputs(mapped);
+      await this._enrichContext(mapped);
       this.registry.replaceAll(mapped);
       this._pruneOutputCache(items);
       if (options.initial || this._lastLogSignature !== signatureOfList(items)) {
@@ -398,6 +403,64 @@ class LiveEngine {
     }
   }
 
+  /**
+   * Enrich context-window pressure for the sessions a headset is most likely to look at.
+   *
+   * `session/list` only carries cached projections for cold sessions and no context pressure;
+   * a readable/attached session must be queried through `session/projections` instead.
+   * @param {Array<object>} agents sorted agents (mutated in place)
+   */
+  async _enrichContext(agents) {
+    if (!this.dsh) return;
+    const now = Date.now();
+    const targets = [];
+    for (const agent of agents) {
+      if (!agent.id?.startsWith('dsh:')) continue;
+      const cached = this._contextCache.get(agent.id);
+      if (cached) {
+        if (now - cached.at < CONTEXT_CACHE_MS) {
+          this._applyContext(agent, cached.contextUsed, cached.contextWindow);
+          continue;
+        }
+        this._contextCache.delete(agent.id);
+      }
+      const isActive = agent.status === 'running' || agent.status === 'waiting_approval' || agent.status === 'waiting_answer';
+      if (isActive || targets.length < CONTEXT_ENRICH_LIMIT) targets.push(agent);
+      if (targets.length >= CONTEXT_ENRICH_LIMIT + 2) break;
+    }
+    if (targets.length === 0) return;
+
+    const results = await Promise.allSettled(
+      targets.map(async (agent) => {
+        const sessionId = agent.id.slice('dsh:'.length);
+        const projections = await this.dsh.rpc('session/projections', { request: { sessionId } });
+        return { agent, projections };
+      }),
+    );
+    for (const result of results) {
+      if (result.status !== 'fulfilled') continue;
+      const { agent, projections } = result.value;
+      if (projections?.kind !== 'sequenced') continue;
+      const pressure = projections?.values?.contextPressure;
+      if (!pressure) continue;
+      const contextUsed = Number(pressure.pressureTokens);
+      const contextWindow = Number(pressure.contextWindow);
+      if (!Number.isFinite(contextUsed) || !Number.isFinite(contextWindow) || contextWindow <= 0) continue;
+      this._applyContext(agent, Math.max(0, Math.trunc(contextUsed)), Math.max(0, Math.trunc(contextWindow)));
+      this._contextCache.set(agent.id, {
+        at: now,
+        contextUsed: Math.max(0, Math.trunc(contextUsed)),
+        contextWindow: Math.max(0, Math.trunc(contextWindow)),
+      });
+    }
+  }
+
+  /** @param {object} agent @param {number} contextUsed @param {number} contextWindow */
+  _applyContext(agent, contextUsed, contextWindow) {
+    if (!Number.isFinite(contextUsed) || !Number.isFinite(contextWindow) || contextWindow <= 0) return;
+    agent.usage = { ...(agent.usage ?? {}), contextUsed, contextWindow };
+  }
+
   /** Drop cache rows for sessions no longer listed. @param {Array<object>} items */
   _pruneOutputCache(items) {
     if (this._outputCache.size <= items.length + 32) return;
@@ -409,7 +472,10 @@ class LiveEngine {
   async _fetchAccount({ initial = false } = {}) {
     try {
       const parts = await this.dsh.fetchAccountParts();
-      const usageToday = this._usageToday();
+      const usageToday = {
+        ...this._usageToday(),
+        ...this._costEstimate(parts.balance),
+      };
       const account = {
         provider: 'dsh',
         profile: parts.profile
@@ -430,6 +496,68 @@ class LiveEngine {
     } catch (error) {
       const code = error instanceof DshRpcError ? `${error.endpoint}:${error.code}` : error?.message;
       log(`[live] account fetch failed (${String(code).slice(0, 80)})`);
+    }
+  }
+
+  /**
+   * Estimate today's spend from the CNY wallet delta.
+   *
+   * DSH exposes no per-turn price model, so this is explicitly an estimate:
+   * baseline = the first CNY balance observed after the local day starts (or after the bridge
+   * starts), estimate = max(0, baseline - current balance). A top-up can make the estimate
+   * understate spend; the UI labels it as approximate.
+   * @param {Array<{currency?:string,amount?:number}>} balance
+   */
+  _costEstimate(balance) {
+    const cny = Array.isArray(balance) ? balance.find((wallet) => wallet?.currency === 'CNY') : null;
+    const current = Number(cny?.amount);
+    if (!Number.isFinite(current)) {
+      return { cost: null, costAvailable: false, costEstimate: null, costSource: 'balance-delta', costNote: 'DSH 未返回人民币余额，无法估算' };
+    }
+    const dayKey = this._localDayKey();
+    let state = this._readAccountState();
+    if (!state || state.day !== dayKey || !Number.isFinite(state.startBalance)) {
+      state = { day: dayKey, startBalance: current, startedAt: Date.now() };
+      this._writeAccountState(state);
+    }
+    return {
+      cost: null,
+      costAvailable: false,
+      costEstimate: Math.max(0, Number((Number(state.startBalance) - current).toFixed(2))),
+      costSource: 'balance-delta',
+      costNote: '估算：今日首次观测余额 − 当前余额（桥重启后重新起算，不含桥启动前消费）',
+    };
+  }
+
+  /** @returns {string} local YYYY-MM-DD */
+  _localDayKey() {
+    const date = new Date();
+    const pad = (value) => String(value).padStart(2, '0');
+    return `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())}`;
+  }
+
+  /** @returns {string} */
+  _accountStatePath() {
+    return path.join(os.homedir(), '.pico-space-bridge', 'account-day.json');
+  }
+
+  /** @returns {object|null} */
+  _readAccountState() {
+    try {
+      return JSON.parse(fs.readFileSync(this._accountStatePath(), 'utf8'));
+    } catch {
+      return null;
+    }
+  }
+
+  /** @param {object} state */
+  _writeAccountState(state) {
+    try {
+      const file = this._accountStatePath();
+      fs.mkdirSync(path.dirname(file), { recursive: true });
+      fs.writeFileSync(file, JSON.stringify(state));
+    } catch {
+      // estimation is best-effort only
     }
   }
 

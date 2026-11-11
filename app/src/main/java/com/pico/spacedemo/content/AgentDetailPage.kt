@@ -280,8 +280,12 @@ private fun AgentUsageCard(agent: Agent) {
             InfoRow(label = "缓存读取", value = formatTokens(usage.cacheReadTokens))
             InfoRow(
                 label = "上下文",
-                value = "${formatTokens(usage.contextUsed)} / ${formatTokens(usage.contextWindow)} " +
-                    "(${(usage.contextRatio * 100).toInt()}%)",
+                value = if (usage.contextWindow > 0L) {
+                    "${formatTokens(usage.contextUsed)} / ${formatTokens(usage.contextWindow)} " +
+                        "(${(usage.contextRatio * 100).toInt()}%)"
+                } else {
+                    "暂无数据"
+                },
             )
             InfoRow(label = "成本", value = formatCost(usage.cost))
         }
