@@ -131,6 +131,7 @@ export class BridgeServer {
         },
         events,
         ...(sources ? { sources } : {}),
+        ...(engineHealth.compat ? { compat: engineHealth.compat } : {}),
         degraded:
           engineHealth.degraded ??
           (this.mode === 'live' && (engineHealth.connected !== true || events?.connected !== true)),

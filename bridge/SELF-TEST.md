@@ -360,3 +360,35 @@ fixture：`%TEMP%\pico-bridge-fixture\claude\|codex`，桥以 `--source-poll-ms 
 - 本轮 18765 / 18766 测试实例均已关闭（端口无监听）；8765 用户 live 桥未触碰，`/health` 仍 200。
 - 合成 fixture、临时测试脚本位于 `%TEMP%`，测试后已删除；未写入仓库。
 - 新增/修改文件扫描无 `v1.` cookie 载荷、无 `sk-`/API key 字面量、无 cookie/secret 打印；`/health.sources.*.lastError` 仅错误码/路径。
+
+## DSH 兼容性门 / `--self-test`（2026-11-11）
+
+```powershell
+node src/index.js --self-test
+```
+
+实测输出（本机 DSH 0.2.2-rc.1）：
+
+```text
+auth          : OK (credentials)
+DSH version   : 0.2.2-rc.1 (ok)
+session/list  : OK (228 sessions, running 1)
+projections   : OK (kind=sequenced, contextPressure=yes, model=deepseek-flash)
+account       : OK (profile=yes, wallets=1)
+events stream : OK (approvals/questions live)
+prompt/cancel : not probed (destructive; covered by integration tests)
+approval      : not probed (covered by integration tests with an isolated session)
+verdict       : ok
+exit=0
+```
+
+`/health.compat` 实测：
+
+```json
+{"status":"ok","dshVersion":"0.2.2-rc.1","versionStatus":"ok","testedVersions":["0.2.2-rc.1"],
+ "features":{"auth":true,"sessionList":true,"projections":true,"account":true,"events":true,"prompt":"not-probed"}}
+```
+
+- 非破坏性：不发送 prompt、不做审批，只探测 version/list/projections/account/events；
+- 退出码 0 = 核心可用；2 = 核心不可用（认证或 session/list 失败）；
+- 兼容策略与降级字段见 README §2.1。

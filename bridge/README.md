@@ -212,6 +212,34 @@ node src/index.js --mode live --host 127.0.0.1 --port 18766 --token dev-token `
 (Invoke-WebRequest -Uri http://127.0.0.1:18766/health -UseBasicParsing).Content
 ```
 
+## 2.1 DSH 兼容性 / `--self-test`
+
+桥依赖 DSH 内部 RPC（owner cookie、`session/list|projections|prompt`、`$events` waterfall、`account/*`），
+这些不是公开稳定 API。桥内已有兼容门，避免 DSH 升级后静默失效：
+
+```powershell
+node src/index.js --self-test
+```
+
+输出能力矩阵（只做安全探测，不发 prompt、不审批）：
+
+```text
+auth          : OK (credentials)
+DSH version   : 0.2.2-rc.1 (ok)
+session/list  : OK (228 sessions, running 1)
+projections   : OK (kind=sequenced, contextPressure=yes, model=deepseek-flash)
+account       : OK (profile=yes, wallets=1)
+events stream : OK (approvals/questions live)
+verdict       : ok
+```
+
+- 退出码：`0` = 核心可用（含未测试版本但探测通过）；`2` = 核心能力缺失/版本不兼容。
+- `/health.compat` 字段：`status`（`probing|ok|untested|degraded|unsupported`）、
+  `dshVersion`、`testedVersions`、`versionStatus`、`features:{auth,sessionList,projections,account,events,prompt}`。
+- 策略：已验证版本 `0.2.2-rc.1`；同 `0.2.x` 的未知版本标 `untested` 继续尝试；
+  认证或 `session/list` 失败标 `degraded`，App 可回退演示模式；0.2 之前版本标 `unsupported`。
+- DSH 发新版本时：先跑 `--self-test`，看哪个 feature 变红，再只改 `src/dsh.js` / `src/compat.js`。
+
 ## 3. 协议实现对照
 
 ### 连接 / 帧

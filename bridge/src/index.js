@@ -18,9 +18,10 @@ import path from 'node:path';
 import { authenticate, AuthError, normalizeDshUrl, defaultCredentialsPath } from './auth.js';
 import { ClaudeAdapter } from './claude.js';
 import { CodexAdapter } from './codex.js';
-import { DshClient, DshEventStream, DshRpcError } from './dsh.js';
-import { AgentRegistry, clampText, mapDshSessionItem, sortAgents } from './registry.js';
+import { assessDshVersion, computeCompatStatus, emptyFeatures, TESTED_DSH_VERSIONS } from './compat.js';
+import { DshClient, DshEventStream, DshRpcError } from './dsh.js';import { AgentRegistry, clampText, mapDshSessionItem, sortAgents } from './registry.js';
 import { MockEngine } from './mock.js';
+import { runSelfTest } from './selftest.js';
 import { BridgeServer, SERVER_NAME, SERVER_VERSION, PROTOCOL_VERSION } from './server.js';
 
 const LIVE_POLL_MS = 10_000;
@@ -112,6 +113,7 @@ class LiveEngine {
     this._accountTimer = null;
     this.connected = false;
     this.version = 'unknown';
+    this.compat = null;
     this.auth = null;
     this.dsh = null;
     this.events = null;
@@ -185,6 +187,17 @@ class LiveEngine {
       log,
     });
     this.version = await this.dsh.fetchVersion();
+    const versionAssessment = assessDshVersion(this.version);
+    this.compat = {
+      dshVersion: this.version,
+      version: versionAssessment,
+      features: emptyFeatures(),
+      checkedAt: Date.now(),
+    };
+    this.compat.features.auth = true;
+    if (versionAssessment.status !== 'ok') {
+      log(`[compat] DSH ${this.version} is ${versionAssessment.status}: ${versionAssessment.reason}`);
+    }
     log(`[live] DSH ${this.version} at ${this.auth.baseUrl} (auth via ${this.auth.via})`);
     await this.refresh({ initial: true });
     await this._fetchAccount({ initial: true });
@@ -306,12 +319,30 @@ class LiveEngine {
     const degraded = dshEnabled
       ? this.connected !== true || eventStatus?.connected !== true || fileDegraded
       : fileDegraded;
+    const compat = this.compat
+      ? {
+          dshVersion: this.compat.dshVersion,
+          testedVersions: TESTED_DSH_VERSIONS,
+          versionStatus: this.compat.version.status,
+          status: computeCompatStatus(this.compat.version.status, {
+            ...this.compat.features,
+            events: eventStatus ? eventStatus.connected === true : null,
+          }),
+          features: {
+            ...this.compat.features,
+            events: eventStatus ? eventStatus.connected === true : null,
+          },
+          note: this.compat.version.reason,
+          checkedAt: this.compat.checkedAt,
+        }
+      : null;
     return {
       version: this.version,
       connected: this.connected === true,
       uptime: Math.floor((Date.now() - this.startedAt) / 1000),
       sources,
       degraded,
+      compat,
       events: eventStatus
         ? {
             connected: eventStatus.connected === true,
@@ -356,6 +387,7 @@ class LiveEngine {
       const items = await this.dsh.listSessions();
       this.connected = true;
       this._lastItems = items;
+      if (this.compat) this.compat.features.sessionList = true;
       const now = Date.now();
       const currentRunning = new Set(items.filter((item) => item.running === true).map((item) => `dsh:${String(item.sessionId)}`));
       for (const id of this._prevRunning) if (!currentRunning.has(id)) this._outputCache.delete(id);
@@ -387,6 +419,7 @@ class LiveEngine {
       this._refreshQueued = false;
     } catch (error) {
       this.connected = false;
+      if (this.compat) this.compat.features.sessionList = false;
       const code = error instanceof DshRpcError ? `${error.endpoint}:${error.code}` : error?.code ?? error?.name;
       if (this._lastErrorCode !== code) {
         this._lastErrorCode = code;
@@ -479,6 +512,7 @@ class LiveEngine {
       if (result.status !== 'fulfilled') continue;
       const { agent, projections } = result.value;
       if (projections?.kind !== 'sequenced') continue;
+      if (this.compat) this.compat.features.projections = true;
       const sessionId = agent.id.slice('dsh:'.length);
       const modelSelection = projections?.values?.modelSelection;
       const model = modelSelection?.next?.model ?? modelSelection?.lastUsed?.model;
@@ -548,6 +582,7 @@ class LiveEngine {
         updatedAt: Date.now(),
       };
       this.account = account;
+      if (this.compat) this.compat.features.account = true;
       const signature = JSON.stringify({ ...account, updatedAt: 0 });
       if (initial || signature !== this._accountSignature) {
         this._accountSignature = signature;
@@ -555,6 +590,7 @@ class LiveEngine {
         log(`[live] account ok: profile=${parts.profile ? 'yes' : 'no'}, wallets=${parts.balance.length}${parts.errors.length ? `, partial (${parts.errors.join(',')})` : ''}`);
       }
     } catch (error) {
+      if (this.compat) this.compat.features.account = false;
       const code = error instanceof DshRpcError ? `${error.endpoint}:${error.code}` : error?.message;
       log(`[live] account fetch failed (${String(code).slice(0, 80)})`);
     }
@@ -713,6 +749,7 @@ class LiveEngine {
       cookie: this.auth.cookie,
       maxAttempts: this.options.eventsMaxAttempts,
       onReady: () => {
+        if (this.compat) this.compat.features.events = true;
         log('[live] $events stream connected: live status + approval/question forwarding enabled');
         this._scheduleRefresh(200);
       },
@@ -1096,6 +1133,7 @@ Options:
   --step-ms <ms>            demo script step interval (default 4000)
   --default-cwd <dir>       new_task session cwd (default %TEMP%\\agent-cockpit-test)
   --agent-preset <name>     new_task agent preset (default minimal)
+  --self-test               probe the local DSH (version/list/projections/account/events) and exit
   --help                    print this help
 
 Security:
@@ -1154,6 +1192,16 @@ async function main() {
     defaultCwd: String(args.defaultCwd ?? path.join(os.tmpdir(), 'agent-cockpit-test')),
     agentPreset: String(args.agentPreset ?? DEFAULT_PRESET),
   };
+
+  if (args.selfTest) {
+    const result = await runSelfTest({
+      dshUrl: options.dshUrl,
+      dshToken: options.dshToken,
+      credentialsPath: options.credentialsPath,
+    });
+    process.exitCode = result.exitCode;
+    return;
+  }
 
   let engine;
   if (mode === 'demo') {
@@ -1219,6 +1267,9 @@ async function main() {
           ? `  DSH       : ${normalizeDshUrl(options.dshUrl).baseUrl} — ${health.connected ? 'connected' : 'unavailable'}, version ${health.version}`
           : `  DSH       : disabled (--sources ${options.sources.join(',')})`
         : `  events    : n/a (demo has no DSH event stream)`,
+      mode === 'live' && dshEnabled && health.compat
+        ? `  compat    : ${health.compat.status} (tested ${health.compat.testedVersions.join(', ')})`
+        : null,
       mode === 'live'
         ? dshEnabled
           ? `  events    : ${health.events?.connected ? 'connected' : health.events?.exhausted ? 'exhausted (see /health)' : health.sources?.dsh?.connected ? 'connecting…' : 'n/a (DSH unavailable)'}`
