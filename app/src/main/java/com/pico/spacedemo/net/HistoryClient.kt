@@ -46,6 +46,8 @@ object HistoryClient {
         val total: Int,
         val hasMore: Boolean,
         val offset: Int,
+        /** 桥端已从会话日志加载的轮次（滑轨上「已加载」态用）。 */
+        val loadedTurns: Set<Int> = emptySet(),
     )
 
     /**
@@ -106,6 +108,15 @@ object HistoryClient {
                         at = if (it.has("at") && !it.isNull("at")) it.optLong("at") else null,
                     )
                 }
+                val loadedArray = json.optJSONArray("loadedTurns")
+                val loadedTurns = buildSet {
+                    if (loadedArray != null) {
+                        for (index in 0 until loadedArray.length()) {
+                            val value = loadedArray.optInt(index, 0)
+                            if (value > 0) add(value)
+                        }
+                    }
+                }
                 post {
                     onSuccess(
                         HistoryPage(
@@ -113,6 +124,7 @@ object HistoryClient {
                             total = json.optInt("total"),
                             hasMore = json.optBoolean("hasMore"),
                             offset = json.optInt("offset", offset),
+                            loadedTurns = loadedTurns,
                         ),
                     )
                 }

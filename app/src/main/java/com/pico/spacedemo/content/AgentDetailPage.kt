@@ -276,8 +276,23 @@ private fun AgentOutputCard(agent: Agent) {
     var historyError by remember(agent.id) { mutableStateOf<String?>(null) }
     var historyTotal by remember(agent.id) { mutableStateOf(0) }
     var historyRequestKey by remember(agent.id) { mutableStateOf(0) }
+    var loadedTurns by remember(agent.id) { mutableStateOf<Set<Int>>(emptySet()) }
     val canPage = agent.source == "dsh"
     val totalTurns = maxOf(agent.turnCount, historyTotal)
+
+    // 初始化滑轨的「已加载」状态（也要先让桥加载第一页历史）。
+    LaunchedEffect(agent.id) {
+        if (!canPage) return@LaunchedEffect
+        HistoryClient.fetch(
+            agentId = agent.id,
+            offset = 0,
+            onSuccess = { page ->
+                historyTotal = maxOf(historyTotal, page.total)
+                loadedTurns = loadedTurns + page.loadedTurns
+            },
+            onError = { /* 滑轨状态失败不阻塞直播对话 */ },
+        )
+    }
 
     LaunchedEffect(agent.id) {
         val debugOffset = BridgeConfig.consumeDebugHistoryOffset() ?: return@LaunchedEffect
@@ -300,6 +315,7 @@ private fun AgentOutputCard(agent: Agent) {
                 historyLoading = false
                 historyHasMore = page.hasMore
                 historyTotal = maxOf(historyTotal, page.total)
+                loadedTurns = loadedTurns + page.loadedTurns
                 if (page.turn == null) {
                     historyTurn = null
                     historyError = if (page.hasMore) {
@@ -457,9 +473,13 @@ private fun AgentOutputCard(agent: Agent) {
             }
 
             if (canPage && totalTurns > 1) {
+                // 最近一段对话默认视为「已加载」，与 DSH 滑轨观感一致；
+                // 桥返回的实际 loadedTurns 会继续向前扩展。
+                val recentLoaded = ((totalTurns - 23).coerceAtLeast(1)..totalTurns).toSet()
                 TurnRail(
                     total = totalTurns,
                     selected = selectedTurn,
+                    loaded = loadedTurns + recentLoaded,
                     onSelect = { turn ->
                         val offset = (totalTurns - turn).coerceAtLeast(0)
                         if (offset == historyOffset && offset > 0) {
@@ -479,15 +499,17 @@ private fun AgentOutputCard(agent: Agent) {
  * 颜色跟随当前浅色主题——普通条用分隔线色、选中条用主文字色，不使用 DSH 深色轨道底色。
  */
 @Composable
-private fun TurnRail(total: Int, selected: Int, onSelect: (Int) -> Unit) {
+private fun TurnRail(total: Int, selected: Int, loaded: Set<Int>, onSelect: (Int) -> Unit) {
     if (total <= 0) return
     val maxRailHeight = 420f
     val pitch = (maxRailHeight / total).coerceIn(3.2f, 12f).dp
     val barHeight = (pitch.value * 0.30f).coerceIn(2f, 4f).dp
     val normalWidth = (barHeight.value * 3f).dp
+    val loadedWidth = (barHeight.value * (13f / 3f)).dp
     val selectedWidth = (barHeight.value * 7f).dp
     val railWidth = selectedWidth + 8.dp
-    val normalColor = PicoTheme.colorScheme.dividerLine
+    val unloadedColor = PicoTheme.colorScheme.dividerLine
+    val loadedColor = PicoTheme.colorScheme.labelSecondary
     val selectedColor = PicoTheme.colorScheme.labelPrimary
 
     Column(
@@ -498,6 +520,12 @@ private fun TurnRail(total: Int, selected: Int, onSelect: (Int) -> Unit) {
     ) {
         for (turn in 1..total) {
             val isSelected = turn == selected
+            val isLoaded = turn in loaded
+            val width = when {
+                isSelected -> selectedWidth
+                isLoaded -> loadedWidth
+                else -> normalWidth
+            }
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -508,10 +536,16 @@ private fun TurnRail(total: Int, selected: Int, onSelect: (Int) -> Unit) {
             ) {
                 Box(
                     modifier = Modifier
-                        .width(if (isSelected) selectedWidth else normalWidth)
+                        .width(width)
                         .height(barHeight)
                         .clip(RoundedCornerShape((barHeight.value / 2).dp))
-                        .background(if (isSelected) selectedColor else normalColor),
+                        .background(
+                            when {
+                                isSelected -> selectedColor
+                                isLoaded -> loadedColor
+                                else -> unloadedColor
+                            },
+                        ),
                 )
             }
         }

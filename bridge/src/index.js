@@ -387,14 +387,39 @@ class LiveEngine {
    */
   async getHistory(agentId, offset = 1) {
     if (!this.dsh || typeof agentId !== 'string' || !agentId.startsWith('dsh:')) {
-      return { turns: [], total: 0, hasMore: false, offset };
+      return { turns: [], total: 0, hasMore: false, offset, loadedTurns: [] };
     }
     const sessionId = agentId.slice('dsh:'.length);
-    const requested = Math.max(1, Math.trunc(Number(offset) || 1));
+    const requested = Math.max(0, Math.trunc(Number(offset) || 0));
     let cache = this._historyCache.get(sessionId);
     if (!cache || Date.now() - cache.at > HISTORY_CACHE_MS) {
       cache = { records: [], oldestSeq: null, hasMore: true, at: Date.now() };
       this._historyCache.set(sessionId, cache);
+    }
+
+    // offset=0: metadata only (total + already-loaded turn numbers) for the rail.
+    if (requested === 0) {
+      if (cache.records.length === 0 && cache.hasMore) {
+        await this._fetchHistoryPage(sessionId, cache).catch(() => false);
+      }
+      // 预取最近约 20 轮，让滑轨上「已加载」区域与 DSH 的观感一致。
+      let preloadPages = 0;
+      let parsed = parseTurns(cache.records);
+      while (preloadPages < 6 && parsed.turns.length < 20 && cache.hasMore) {
+        const fetched = await this._fetchHistoryPage(sessionId, cache).catch(() => false);
+        if (!fetched) break;
+        parsed = parseTurns(cache.records);
+        preloadPages += 1;
+      }
+      cache.at = Date.now();
+      return {
+        turns: [],
+        total: parsed.turns.length,
+        hasMore: cache.hasMore === true,
+        offset: 0,
+        openTurn: parsed.openTurn,
+        loadedTurns: parsed.turns.map((turn) => turn.turn),
+      };
     }
 
     let parsed = parseTurns(cache.records);
@@ -418,6 +443,7 @@ class LiveEngine {
         total: parsed.turns.length,
         hasMore: cache.hasMore === true,
         offset: requested,
+        loadedTurns: parsed.turns.map((turn) => turn.turn),
       };
     }
     const turn = parsed.turns[targetIndex];
@@ -434,6 +460,7 @@ class LiveEngine {
       hasMore: targetIndex > 0 || cache.hasMore === true,
       offset: requested,
       openTurn: parsed.openTurn,
+      loadedTurns: parsed.turns.map((turn) => turn.turn),
     };
   }
 

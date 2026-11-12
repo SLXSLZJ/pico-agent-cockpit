@@ -198,7 +198,7 @@ export class BridgeServer {
       return;
     }
     const agentId = String(url.searchParams.get('agentId') ?? '');
-    const offset = Math.max(1, Math.trunc(Number(url.searchParams.get('offset') ?? '1') || 1));
+    const offset = Math.max(0, Math.trunc(Number(url.searchParams.get('offset') ?? '1') || 1));
     if (!agentId) {
       this._json(res, 400, { ok: false, error: 'invalid_request', message: '缺少 agentId' });
       return;
