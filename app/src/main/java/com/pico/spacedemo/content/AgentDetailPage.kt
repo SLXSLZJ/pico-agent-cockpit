@@ -475,11 +475,8 @@ private fun AgentOutputCard(agent: Agent) {
 }
 
 /**
- * DSH 风格对话轮次滑轨（像素比例按 DSH 截图复刻）：
- * - 深色细长轨道，每轮一根右对齐的短横条；
- * - 条高约 3dp、条宽 = 3×条高，条间距 ≈ 2.5×条高；
- * - 选中条向左伸长约 2.3×（左端突出），白色高亮。
- * 轨道高度按轮数压缩，全部轮次同屏可见，点击任意一轮跳转。
+ * DSH 比例对话轮次滑轨：仅复刻几何比例（3:1 条、2.3× 间距、选中条 2.33× 左伸），
+ * 颜色跟随当前浅色主题——普通条用分隔线色、选中条用主文字色，不使用 DSH 深色轨道底色。
  */
 @Composable
 private fun TurnRail(total: Int, selected: Int, onSelect: (Int) -> Unit) {
@@ -490,40 +487,32 @@ private fun TurnRail(total: Int, selected: Int, onSelect: (Int) -> Unit) {
     val normalWidth = (barHeight.value * 3f).dp
     val selectedWidth = (barHeight.value * 7f).dp
     val railWidth = selectedWidth + 8.dp
-    val normalColor = androidx.compose.ui.graphics.Color(0xFF313133)
-    val selectedColor = androidx.compose.ui.graphics.Color(0xFFF9FAFB)
-    val trackColor = androidx.compose.ui.graphics.Color(0xFF151517)
+    val normalColor = PicoTheme.colorScheme.dividerLine
+    val selectedColor = PicoTheme.colorScheme.labelPrimary
 
-    Box(
+    Column(
         modifier = Modifier
             .width(railWidth)
             .height((pitch.value * total + 8f).dp)
-            .clip(RoundedCornerShape(8.dp))
-            .background(trackColor),
+            .padding(horizontal = 4.dp, vertical = 4.dp),
     ) {
-        Column(
-            modifier = Modifier
-                .fillMaxSize()
-                .padding(horizontal = 4.dp, vertical = 4.dp),
-        ) {
-            for (turn in 1..total) {
-                val isSelected = turn == selected
-                Row(
+        for (turn in 1..total) {
+            val isSelected = turn == selected
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(pitch)
+                    .clickable { onSelect(turn) },
+                horizontalArrangement = Arrangement.End,
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Box(
                     modifier = Modifier
-                        .fillMaxWidth()
-                        .height(pitch)
-                        .clickable { onSelect(turn) },
-                    horizontalArrangement = Arrangement.End,
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    Box(
-                        modifier = Modifier
-                            .width(if (isSelected) selectedWidth else normalWidth)
-                            .height(barHeight)
-                            .clip(RoundedCornerShape((barHeight.value / 2).dp))
-                            .background(if (isSelected) selectedColor else normalColor),
-                    )
-                }
+                        .width(if (isSelected) selectedWidth else normalWidth)
+                        .height(barHeight)
+                        .clip(RoundedCornerShape((barHeight.value / 2).dp))
+                        .background(if (isSelected) selectedColor else normalColor),
+                )
             }
         }
     }
