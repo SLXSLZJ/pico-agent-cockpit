@@ -91,7 +91,10 @@ fun AgentBoardPage() {
         modifier = Modifier.fillMaxSize().padding(24.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp),
     ) {
-        Row(verticalAlignment = Alignment.CenterVertically) {
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(16.dp),
+        ) {
             Column(
                 modifier = Modifier.weight(1f),
                 verticalArrangement = Arrangement.spacedBy(2.dp),
@@ -121,11 +124,16 @@ fun AgentBoardPage() {
                     modifier = Modifier.padding(end = 8.dp),
                 )
             }
-            Button(onClick = { navigator.openWindowContainer("Wallet", tag = "wallet") }) {
-                Text("钱包")
-            }
-            Button(onClick = { navigator.openWindowContainer("Settings", tag = "settings") }) {
-                Text("设置")
+            Row(
+                horizontalArrangement = Arrangement.spacedBy(20.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Button(onClick = { navigator.openWindowContainer("Wallet", tag = "wallet") }) {
+                    Text("钱包")
+                }
+                Button(onClick = { navigator.openWindowContainer("Settings", tag = "settings") }) {
+                    Text("设置")
+                }
             }
             NotificationBadge()
             ConnectionPill(state.connection)
