@@ -323,6 +323,16 @@ export class MockEngine {
       this.registry.upsert(agent);
       state.paused = true;
       this._emit({ type: 'toast', level: 'warn', text: `${agent.title}：需要${phase.status === 'waiting_approval' ? '审批' : '回答'}` });
+      this._emit({
+        type: 'notification',
+        id: `mock:${agentId}:${phase.status}:${Date.now()}`,
+        kind: phase.status,
+        level: 'warn',
+        agentId,
+        title: agent.title,
+        body: phase.pending?.[0]?.reason || phase.pending?.[0]?.command || '演示 Agent 需要你的处理。',
+        at: Date.now(),
+      });
       return;
     }
     if (phase.status === 'done') {
@@ -331,6 +341,18 @@ export class MockEngine {
       agent.capabilities = { ...agent.capabilities, cancel: false };
       if (typeof phase.lastOutput === 'string') agent.lastOutput = { text: phase.lastOutput, at: Date.now() };
       this.registry.upsert(agent);
+      if (typeof phase.lastOutput === 'string') {
+        this._emit({
+          type: 'notification',
+          id: `mock:${agentId}:completed:${Date.now()}`,
+          kind: 'agent_completed',
+          level: 'info',
+          agentId,
+          title: agent.title,
+          body: clampText(phase.lastOutput, 180),
+          at: Date.now(),
+        });
+      }
       state.phaseIndex = 0;
       state.paused = false;
       state.timer = this._schedule(() => {

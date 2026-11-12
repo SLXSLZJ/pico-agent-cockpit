@@ -89,7 +89,10 @@ fun AgentDetailPage() {
             .padding(28.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp),
     ) {
-        Row(verticalAlignment = Alignment.CenterVertically) {
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
             Column(
                 modifier = Modifier.weight(1f),
                 verticalArrangement = Arrangement.spacedBy(2.dp),
@@ -105,6 +108,7 @@ fun AgentDetailPage() {
                     style = PicoTheme.typography.bodySmall,
                 )
             }
+            NotificationBadge()
             ConnectionPill(state.connection)
         }
 

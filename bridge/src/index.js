@@ -90,6 +90,22 @@ const log = (line) => {
   process.stdout.write(`[${stamp}] ${line}\n`);
 };
 
+/** 去掉 Markdown 标记，生成适合通知卡的纯文本摘要。 */
+function notificationSummary(text) {
+  if (typeof text !== 'string' || !text.trim()) return '';
+  const plain = text
+    .replace(/```[\s\S]*?```/g, ' ')
+    .replace(/`([^`]*)`/g, '$1')
+    .replace(/!\[[^\]]*]\([^)]*\)/g, ' ')
+    .replace(/\[([^\]]*)]\([^)]*\)/g, '$1')
+    .replace(/^[ \t]*#+[ \t]*/gm, '')
+    .replace(/[*_~>#-]+/g, ' ')
+    .replace(/[ \t]+/g, ' ')
+    .replace(/\n{2,}/g, '\n')
+    .trim();
+  return clampText(plain, 180);
+}
+
 /**
  * Live engine: DSH session/list + events -> unified model, plus write actions.
  */
@@ -104,6 +120,7 @@ class LiveEngine {
     this._contextCache = new Map();
     this._historyCache = new Map();
     this._prevRunning = new Set();
+    this._notifiedIds = new Set();
     this._lastLogSignature = '';
     this._lastErrorCode = '';
     this._lastItems = [];
@@ -259,6 +276,7 @@ class LiveEngine {
           log(`[${name}] scan failed (${error?.code ?? error?.name ?? 'error'})`);
           continue;
         }
+        const previousAgents = state.agents;
         const next = new Map();
         for (const agent of agents) if (agent?.id) next.set(agent.id, agent);
         const changed = [];
@@ -280,6 +298,7 @@ class LiveEngine {
           state.signatures.delete(id);
         }
         state.agents = next;
+        this._detectNotifications(previousAgents, changed, { initial: options.initial === true });
         for (const agent of changed) this._emit({ type: 'agent.updated', agent, at: Date.now() });
         for (const id of removed) this._emit({ type: 'agent.removed', agentId: id });
         state.health = { ...state.adapter.getHealth(), count: next.size };
@@ -494,6 +513,69 @@ class LiveEngine {
    * Full reconcile against session/list.
    * @param {{initial?:boolean}} [options]
    */
+  /**
+   * 检测 Agent 状态变化并推送头显通知：
+   * - running/waiting_* -> done 且产生新输出：完成通知
+   * - 新出现 pending：待审批/待回答通知
+   * - 新进入 error：错误通知
+   * 首次快照不通知，避免重连后对历史会话刷屏。
+   * @param {Map<string,object>} previousAgents
+   * @param {Array<object>} agents
+   * @param {{initial?:boolean}} [options]
+   */
+  _detectNotifications(previousAgents, agents, options = {}) {
+    if (options.initial || !(previousAgents instanceof Map)) return;
+    for (const agent of agents) {
+      if (!agent?.id) continue;
+      const previous = previousAgents.get(agent.id);
+      if (!previous) continue;
+      const previousPending = Array.isArray(previous.pending) ? previous.pending.length : 0;
+      const nextPending = Array.isArray(agent.pending) ? agent.pending.length : 0;
+      let kind = null;
+      let level = 'info';
+      let body = '';
+      let at = agent.updatedAt || Date.now();
+      if (nextPending > 0 && previousPending === 0) {
+        const first = agent.pending[0] ?? {};
+        const waitingAnswer = first.kind === 'question' || first.kind === 'answer' || agent.status === 'waiting_answer';
+        kind = waitingAnswer ? 'waiting_answer' : 'waiting_approval';
+        level = 'warn';
+        body = first.reason || first.command || first.tool || (waitingAnswer ? 'Agent 有一个问题需要回答。' : 'Agent 有一个操作需要批准。');
+      } else if (previous.status !== 'error' && agent.status === 'error') {
+        kind = 'error';
+        level = 'alert';
+        body = notificationSummary(agent.lastOutput?.text) || 'Agent 进入错误状态。';
+      } else if (
+        previous.status !== 'done' &&
+        agent.status === 'done' &&
+        ['running', 'waiting_approval', 'waiting_answer'].includes(previous.status)
+      ) {
+        kind = 'agent_completed';
+        level = 'info';
+        body = notificationSummary(agent.lastOutput?.text) || 'Agent 已完成本轮输出。';
+        at = agent.lastOutput?.at || at;
+      }
+      if (!kind) continue;
+      const id = `${agent.id}:${kind}:${at}`;
+      if (this._notifiedIds.has(id)) continue;
+      this._notifiedIds.add(id);
+      if (this._notifiedIds.size > 200) {
+        const oldest = this._notifiedIds.values().next().value;
+        if (oldest) this._notifiedIds.delete(oldest);
+      }
+      this._emit({
+        type: 'notification',
+        id,
+        kind,
+        level,
+        agentId: agent.id,
+        title: agent.title || 'Agent',
+        body: clampText(body, 180),
+        at: Date.now(),
+      });
+    }
+  }
+
   async refresh(options = {}) {
     if (!this.dsh) return;
     if (this._refreshing) {
@@ -524,10 +606,12 @@ class LiveEngine {
       });
       agents = sortAgents(agents);
       const mapped = this.maxAgents > 0 ? agents.slice(0, this.maxAgents) : agents;
+      const previousAgents = new Map(this.registry.snapshot().map((agent) => [agent.id, agent]));
       await this._enrichOutputs(mapped);
       await this._enrichContext(mapped);
       this._applyCosts(mapped);
       this.registry.replaceAll(mapped);
+      this._detectNotifications(previousAgents, mapped, { initial: options.initial === true });
       this._pruneOutputCache(items);
       if (options.initial || this._lastLogSignature !== signatureOfList(items)) {
         this._lastLogSignature = signatureOfList(items);

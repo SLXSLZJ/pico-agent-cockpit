@@ -4,6 +4,7 @@ import com.pico.spacedemo.data.Account
 import com.pico.spacedemo.data.Agent
 import com.pico.spacedemo.data.AgentStatus
 import com.pico.spacedemo.data.AppStore
+import com.pico.spacedemo.data.AppNotification
 import com.pico.spacedemo.data.Balance
 import com.pico.spacedemo.data.BonusWallet
 import com.pico.spacedemo.data.Capabilities
@@ -100,6 +101,18 @@ object Protocol {
             "toast" -> AppStore.showToast(
                 level = json.optString("level", "info"),
                 text = json.optString("text"),
+            )
+
+            "notification" -> AppStore.addNotification(
+                AppNotification(
+                    id = json.optString("id"),
+                    kind = json.optString("kind", "agent_completed"),
+                    level = json.optString("level", "info"),
+                    agentId = json.textOrNull("agentId"),
+                    title = json.optString("title", "Agent"),
+                    body = json.optString("body"),
+                    at = json.optLong("at", System.currentTimeMillis()),
+                ),
             )
 
             "pong" -> AppStore.applyPong(json.optLong("at", System.currentTimeMillis()))

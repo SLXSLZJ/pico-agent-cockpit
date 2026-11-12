@@ -197,4 +197,14 @@ object BridgeConfig {
         stored.edit()?.remove("debug_history_offset")?.apply()
         return offset
     }
+
+    /** 开发/验收辅助：预置 `debug_notification_title` 时，启动后注入一条本地通知用于验收。 */
+    @Synchronized
+    fun consumeDebugNotificationTitle(): String? {
+        val stored = prefs ?: return null
+        val title = stored.getString("debug_notification_title", null)?.trim()
+        if (title.isNullOrEmpty()) return null
+        stored.edit()?.remove("debug_notification_title")?.apply()
+        return title
+    }
 }

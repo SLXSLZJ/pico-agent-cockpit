@@ -23,6 +23,7 @@
 | `agent.removed` | `{agentId:string}` | 移除 |
 | `account.updated` | `{account: Account}` | 账户/用量 |
 | `toast` | `{level:"info"|"warn"|"error", text:string}` | 提示 |
+| `notification` | `{id, kind, level, agentId?, title, body, at}` | 头显通知：`kind` = `agent_completed` / `waiting_approval` / `waiting_answer` / `error`；桥端按 `(agentId, kind, at)` 去重 |
 | `pong` | `{at:number}` | 心跳回应 |
 
 ### Client → Server
@@ -38,6 +39,15 @@
 | type | 载荷 |
 |---|---|
 | `action.result` | `{id, ok:boolean, error?:string, data?:object}` |
+
+### 通知触发规则
+
+- 首次连接/首次刷新（`initial`）不补发历史通知，避免重连刷屏；
+- DSH / Claude Code / Codex 的 Agent 从 `running` / `waiting_*` 进入 `done` 且产生新输出 → `agent_completed`；
+- 新出现 `pending` → `waiting_approval` / `waiting_answer`；
+- 新进入 `error` → `error`；
+- 同一通知由桥端去重，App 端再按 `id` 去重，最多保留最近 20 条；
+- `body` 为最近输出去掉 Markdown 标记后的纯文本摘要（约 180 字），避免把大段 Markdown 塞进通知。
 
 ## 3. 统一数据模型
 

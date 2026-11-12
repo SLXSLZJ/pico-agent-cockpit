@@ -120,6 +120,7 @@ object AppStore {
             agents = emptyList(),
             account = null,
             selectedAgentId = null,
+            notifications = emptyList(),
             updatedAt = System.currentTimeMillis(),
         )
     }
@@ -153,6 +154,32 @@ object AppStore {
     fun showToast(level: String, text: String) = dispatch {
         it.copy(
             lastToast = ToastMessage(level = level, text = text, seq = ++toastSequence),
+            updatedAt = System.currentTimeMillis(),
+        )
+    }
+
+    /** 收到桥通知：按 id 去重，最多保留 20 条，最新在前。 */
+    fun addNotification(notification: AppNotification) = dispatch { current ->
+        if (notification.id.isBlank()) return@dispatch current
+        if (current.notifications.any { it.id == notification.id }) return@dispatch current
+        current.copy(
+            notifications = (listOf(notification) + current.notifications).take(20),
+            updatedAt = System.currentTimeMillis(),
+        )
+    }
+
+    fun markNotificationRead(id: String) = dispatch { current ->
+        current.copy(
+            notifications = current.notifications.map {
+                if (it.id == id) it.copy(read = true) else it
+            },
+            updatedAt = System.currentTimeMillis(),
+        )
+    }
+
+    fun markAllNotificationsRead() = dispatch { current ->
+        current.copy(
+            notifications = current.notifications.map { it.copy(read = true) },
             updatedAt = System.currentTimeMillis(),
         )
     }

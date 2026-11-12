@@ -193,6 +193,19 @@ data class ActionResult(
     val error: String? = null,
 )
 
+/** 桥推送的头显通知（Agent 完成 / 待处理 / 错误）。 */
+@Immutable
+data class AppNotification(
+    val id: String = "",
+    val kind: String = "agent_completed",
+    val level: String = "info",
+    val agentId: String? = null,
+    val title: String = "",
+    val body: String = "",
+    val at: Long = 0L,
+    val read: Boolean = false,
+)
+
 /** action 的中文名，用于「上次动作」与 action.result toast。 */
 internal fun actionLabel(action: String?): String = when (action) {
     "send_message" -> "发送消息"
@@ -225,7 +238,15 @@ data class AppState(
     val showOnboarding: Boolean = false,
     /** 「连接电脑」（局域网发现 + 配对码）是否作为主窗页面显示。 */
     val showConnect: Boolean = false,
+    /** 最近通知，最新在前；最多保留 20 条。 */
+    val notifications: List<AppNotification> = emptyList(),
 ) {
+    val unreadNotificationCount: Int
+        get() = notifications.count { !it.read }
+
+    /** 当前需要弹空间通知卡的最新一条。 */
+    val latestNotification: AppNotification?
+        get() = notifications.firstOrNull()
     /** 当前选中；默认优先可用（非「需迁移」）的 Agent，避免一进来就停在旧会话上。 */
     val selectedAgent: Agent?
         get() = agents.firstOrNull { it.id == selectedAgentId }

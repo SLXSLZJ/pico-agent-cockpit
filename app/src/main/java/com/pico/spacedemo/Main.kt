@@ -3,6 +3,7 @@ package com.pico.spacedemo
 import androidx.compose.ui.unit.dp
 import com.pico.spacedemo.content.AgentBoardPage
 import com.pico.spacedemo.content.AgentDetailPage
+import com.pico.spacedemo.content.NotificationHost
 import com.pico.spacedemo.content.SettingsPage
 import com.pico.spacedemo.content.WalletPage
 import com.pico.spatial.ui.design.PicoTheme
@@ -28,6 +29,8 @@ fun mainApp(scope: SpatialAppScope) =
                 // PicoTheme 自身不包含 host，需要显式包裹。
                 SnackbarHost {
                     AgentDetailPage()
+                    // 空间通知浮层：完成/待处理时从主窗下沿弹出，不打断当前操作。
+                    NotificationHost()
                 }
             }
         }
