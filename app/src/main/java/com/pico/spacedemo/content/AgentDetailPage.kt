@@ -114,8 +114,10 @@ fun AgentDetailPage() {
 
         Divider()
 
-        if (state.connection == ConnectionStatus.DEMO) {
-            DemoModeBanner()
+        val isDemoBridge = state.connection != ConnectionStatus.DEMO &&
+            state.serverMode.equals("demo", ignoreCase = true)
+        if (state.connection == ConnectionStatus.DEMO || isDemoBridge) {
+            DemoModeBanner(bridgeDemo = isDemoBridge)
         }
 
         if (agent == null) {

@@ -106,6 +106,14 @@ fun AgentBoardPage() {
                     style = PicoTheme.typography.bodySmall,
                 )
             }
+            if (state.serverMode.equals("demo", ignoreCase = true)) {
+                Text(
+                    text = "演示数据",
+                    color = PicoTheme.colorScheme.alert,
+                    style = PicoTheme.typography.bodySmall,
+                    modifier = Modifier.padding(end = 8.dp),
+                )
+            }
             ConnectionPill(state.connection)
         }
 

@@ -165,7 +165,7 @@ internal fun SnackToastEffect() {
 
 /** 主窗顶部的演示模式提示卡。 */
 @Composable
-internal fun DemoModeBanner() {
+internal fun DemoModeBanner(bridgeDemo: Boolean = false) {
     val accent = PicoTheme.colorScheme.alert
     val shape = RoundedCornerShape(14.dp)
     Row(
@@ -181,12 +181,20 @@ internal fun DemoModeBanner() {
         Box(Modifier.size(8.dp).clip(CircleShape).background(accent))
         Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
             Text(
-                text = "演示模式：未连接 PC 桥，以下为内置数据",
+                text = if (bridgeDemo) {
+                    "演示数据：当前连接的是 Demo Bridge（Mock Agent）"
+                } else {
+                    "演示模式：未连接 PC 桥，以下为内置数据"
+                },
                 color = PicoTheme.colorScheme.labelPrimary,
                 style = PicoTheme.typography.titleSmall,
             )
             Text(
-                text = "点击「刷新」可重置演示状态（运行中 → 待批准 → 已完成 → 空闲）。",
+                text = if (bridgeDemo) {
+                    "不是真实 DSH 会话；在「设置 → 重新配对」可连接真实桥。"
+                } else {
+                    "点击「刷新」可重置演示状态（运行中 → 待批准 → 已完成 → 空闲）。"
+                },
                 color = PicoTheme.colorScheme.labelSecondary,
                 style = PicoTheme.typography.bodySmall,
             )
