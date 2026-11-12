@@ -509,7 +509,8 @@ private fun TurnRail(total: Int, selected: Int, loaded: Set<Int>, onSelect: (Int
     val selectedWidth = (barHeight.value * 7f).dp
     val railWidth = selectedWidth + 8.dp
     val unloadedColor = PicoTheme.colorScheme.dividerLine
-    val loadedColor = PicoTheme.colorScheme.labelSecondary
+    // 已加载未选中：比选中态更淡一档（但比未加载明显）
+    val loadedColor = PicoTheme.colorScheme.labelTertiary
     val selectedColor = PicoTheme.colorScheme.labelPrimary
 
     Column(
