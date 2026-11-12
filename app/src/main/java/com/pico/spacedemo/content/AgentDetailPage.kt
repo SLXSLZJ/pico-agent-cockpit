@@ -27,6 +27,7 @@ import com.pico.spacedemo.data.Pending
 import com.pico.spacedemo.data.actionLabel
 import com.pico.spacedemo.net.BridgeClient
 import com.pico.spacedemo.net.BridgeConfig
+import com.pico.spacedemo.net.HistoryClient
 import com.pico.spatial.ui.design.Button
 import com.pico.spatial.ui.design.Divider
 import com.pico.spatial.ui.design.LinearProgressIndicator
@@ -261,17 +262,123 @@ private fun AgentTaskCard(agent: Agent) {
 
 @Composable
 private fun AgentOutputCard(agent: Agent) {
+    var historyOffset by remember(agent.id) { mutableStateOf(0) }
+    var historyTurn by remember(agent.id) { mutableStateOf<HistoryClient.HistoryTurn?>(null) }
+    var historyLoading by remember(agent.id) { mutableStateOf(false) }
+    var historyHasMore by remember(agent.id) { mutableStateOf(true) }
+    var historyError by remember(agent.id) { mutableStateOf<String?>(null) }
+    val canPage = agent.source == "dsh"
+
+    LaunchedEffect(agent.id) {
+        val debugOffset = BridgeConfig.consumeDebugHistoryOffset() ?: return@LaunchedEffect
+        if (canPage) historyOffset = debugOffset
+    }
+
+    LaunchedEffect(agent.id, historyOffset) {
+        if (historyOffset <= 0) {
+            historyTurn = null
+            historyError = null
+            historyLoading = false
+            return@LaunchedEffect
+        }
+        historyLoading = true
+        historyError = null
+        HistoryClient.fetch(
+            agentId = agent.id,
+            offset = historyOffset,
+            onSuccess = { page ->
+                historyLoading = false
+                historyHasMore = page.hasMore
+                if (page.turn == null) {
+                    historyTurn = null
+                    historyError = "已经是该会话最早的一轮对话"
+                } else {
+                    historyTurn = page.turn
+                }
+            },
+            onError = { message ->
+                historyLoading = false
+                historyError = message
+            },
+        )
+    }
+
+    val onLatest = historyOffset == 0
+    val shownUserInput = if (onLatest) {
+        agent.lastUserInput?.ifBlank { null }
+    } else {
+        historyTurn?.prompt?.ifBlank { null }
+    }
+    val shownOutput = if (onLatest) {
+        agent.lastOutput?.text?.ifBlank { null }
+    } else {
+        historyTurn?.response?.ifBlank { null }
+    }
+
     SurfaceCard {
-        SectionTitle("最近对话")
-        val userInput = agent.lastUserInput?.ifBlank { null }
-        if (userInput != null) {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            Text(
+                text = "最近对话",
+                modifier = Modifier.weight(1f),
+                color = PicoTheme.colorScheme.labelPrimary,
+                style = PicoTheme.typography.titleMedium,
+            )
+            if (canPage) {
+                Text(
+                    text = if (onLatest) "最新" else "第 $historyOffset 轮前",
+                    color = PicoTheme.colorScheme.labelTertiary,
+                    style = PicoTheme.typography.bodySmall,
+                )
+                Button(
+                    onClick = { historyOffset += 1 },
+                    enabled = !historyLoading && (onLatest || historyHasMore),
+                ) {
+                    Text("上一轮")
+                }
+                if (!onLatest) {
+                    Button(onClick = { historyOffset = 0 }) {
+                        Text("回到最新")
+                    }
+                }
+            }
+        }
+
+        if (!onLatest) {
+            when {
+                historyLoading -> Text(
+                    text = "正在加载上一轮对话…",
+                    color = PicoTheme.colorScheme.labelTertiary,
+                    style = PicoTheme.typography.bodySmall,
+                )
+
+                historyError != null -> Text(
+                    text = historyError.orEmpty(),
+                    color = PicoTheme.colorScheme.error,
+                    style = PicoTheme.typography.bodySmall,
+                )
+
+                else -> historyTurn?.let {
+                    Text(
+                        text = "历史第 ${it.turn} 轮" + (it.at?.let { at -> " · ${formatClock(at)}" } ?: ""),
+                        color = PicoTheme.colorScheme.labelTertiary,
+                        style = PicoTheme.typography.labelSmall,
+                    )
+                }
+            }
+        }
+
+        if (shownUserInput != null) {
             Text(
                 text = "你",
                 color = PicoTheme.colorScheme.labelTertiary,
                 style = PicoTheme.typography.labelSmall,
             )
             Text(
-                text = userInput,
+                text = shownUserInput,
                 color = PicoTheme.colorScheme.labelPrimary,
                 style = PicoTheme.typography.bodyMedium,
             )
@@ -280,7 +387,7 @@ private fun AgentOutputCard(agent: Agent) {
                 color = PicoTheme.colorScheme.labelTertiary,
                 style = PicoTheme.typography.labelSmall,
             )
-        } else {
+        } else if (onLatest) {
             Text(
                 text = "暂无用户指令（历史会话可能未携带）",
                 color = PicoTheme.colorScheme.labelTertiary,
@@ -288,21 +395,22 @@ private fun AgentOutputCard(agent: Agent) {
             )
         }
 
-        val output = agent.lastOutput?.text?.ifBlank { null }
-        if (output == null) {
+        if (shownOutput == null) {
             Text(
-                text = "暂无输出",
+                text = if (onLatest) "暂无输出" else "暂无该轮输出",
                 color = PicoTheme.colorScheme.labelSecondary,
                 style = PicoTheme.typography.bodyMedium,
             )
         } else {
-            MarkdownText(markdown = output)
-            agent.lastOutput?.let {
-                Text(
-                    text = "更新于 ${formatClock(it.at)}",
-                    color = PicoTheme.colorScheme.labelTertiary,
-                    style = PicoTheme.typography.bodySmall,
-                )
+            MarkdownText(markdown = shownOutput)
+            if (onLatest) {
+                agent.lastOutput?.let {
+                    Text(
+                        text = "更新于 ${formatClock(it.at)}",
+                        color = PicoTheme.colorScheme.labelTertiary,
+                        style = PicoTheme.typography.bodySmall,
+                    )
+                }
             }
         }
     }

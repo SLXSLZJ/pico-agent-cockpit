@@ -205,6 +205,23 @@ export class DshClient {
   }
 
   /**
+   * Read one cold-safe, message-aligned history page from a Session log.
+   *
+   * @param {string} sessionId
+   * @param {{beforeSeq?:number,maxMessages?:number}} [options]
+   *   `beforeSeq` is an exclusive backward cursor (pass the first seq of the previous page).
+   * @returns {Promise<{cursor:number,records:Array<object>,hasMore:boolean}>}
+   */
+  async sessionPage(sessionId, { beforeSeq, maxMessages = 40 } = {}) {
+    const request = {
+      address: { kind: 'session', sessionId },
+      maxMessages,
+    };
+    if (Number.isFinite(beforeSeq)) request.beforeSeq = beforeSeq;
+    return this.rpc('session/page', { request });
+  }
+
+  /**
    * Cheap read of the most recent assistant message for one session (session/wait with a 1ms budget).
    * @param {string} sessionId
    * @returns {Promise<{text:string, at:number}|null>}

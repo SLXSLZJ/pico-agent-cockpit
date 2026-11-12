@@ -187,4 +187,14 @@ object BridgeConfig {
         stored.edit()?.remove("debug_auto_send_text")?.apply()
         return text
     }
+
+    /** 开发/验收辅助：预置 `debug_history_offset` 时，自动翻到第 N 轮前（读取一次后清除）。 */
+    @Synchronized
+    fun consumeDebugHistoryOffset(): Int? {
+        val stored = prefs ?: return null
+        val offset = stored.getInt("debug_history_offset", 0)
+        if (offset <= 0) return null
+        stored.edit()?.remove("debug_history_offset")?.apply()
+        return offset
+    }
 }

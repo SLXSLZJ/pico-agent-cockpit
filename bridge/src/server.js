@@ -137,6 +137,10 @@ export class BridgeServer {
       });
       return;
     }
+    if (req.method === 'GET' && url.pathname === '/history') {
+      void this._handleHistory(req, res, url);
+      return;
+    }
     if (req.method === 'GET' && url.pathname === '/health') {
       const engineHealth = this.engine.getHealth() ?? {};
       const events = engineHealth.events ?? null;
@@ -180,6 +184,39 @@ export class BridgeServer {
    * @param {http.IncomingMessage} req
    * @param {http.ServerResponse} res
    */
+  /**
+   * One previous conversation turn for the headset pager.
+   * @param {http.IncomingMessage} req
+   * @param {http.ServerResponse} res
+   * @param {URL} url
+   */
+  async _handleHistory(req, res, url) {
+    const token = url.searchParams.get('token') ?? '';
+    const validToken = token === this.token || this.pairing?.isValidToken?.(token) === true;
+    if (!validToken) {
+      this._json(res, 401, { ok: false, error: 'unauthorized', message: 'token 无效' });
+      return;
+    }
+    const agentId = String(url.searchParams.get('agentId') ?? '');
+    const offset = Math.max(1, Math.trunc(Number(url.searchParams.get('offset') ?? '1') || 1));
+    if (!agentId) {
+      this._json(res, 400, { ok: false, error: 'invalid_request', message: '缺少 agentId' });
+      return;
+    }
+    try {
+      const result = await this.engine.getHistory?.(agentId, offset);
+      if (!result) {
+        this._json(res, 404, { ok: false, error: 'history_unavailable', message: '此来源不支持历史对话' });
+        return;
+      }
+      this._json(res, 200, { ok: true, ...result });
+    } catch (error) {
+      const code = error instanceof Error ? error.message : String(error);
+      this.log(`[history] ${agentId} offset=${offset} failed (${code.slice(0, 100)})`);
+      this._json(res, 502, { ok: false, error: 'history_failed', message: '读取历史对话失败，请稍后重试' });
+    }
+  }
+
   async _handlePair(req, res) {
     if (!this.pairing) {
       this._json(res, 404, { ok: false, error: 'pairing_disabled', message: '此桥未启用配对，请使用 token 连接' });

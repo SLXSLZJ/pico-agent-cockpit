@@ -140,3 +140,16 @@
 ### 8.3 WebSocket 鉴权
 - `ws://<pc>:<wsPort>/ws?token=<设备 token 或 dev token>` 均可；
 - `/health` 新增 `pairing: {enabled, devices, pinExpiresAt, attempts}`。
+
+### 8.4 历史对话分页
+- `GET /history?token=<device|dev token>&agentId=dsh:<sessionId>&offset=<1|2|...>`
+- 返回一整轮「用户指令 + Agent 输出」，用于头显「最近对话」翻页：
+  ```json
+  {"ok":true,
+   "turns":[{"turn":41,"prompt":"怎么内容显示不完整","response":"……完整 Markdown……","at":1794412393000}],
+   "total":41,"hasMore":true,"offset":1}
+  ```
+- `offset=1` 表示上一轮（相对当前直播卡片），`2` 表示再上一轮；`hasMore=false` 表示已到最早。
+- 数据来源：DSH `session/page` 事件流（不是 turnOutline，后者响应只有约 120 字摘要）；
+  prompt 会去掉 Harness 追加的 `Time sampled …` 元数据；prompt/response 各上限 50,000 字符。
+- 认证：`token` 为配对设备 token 或 dev token；无 token → 401。

@@ -19,7 +19,8 @@ import { authenticate, AuthError, normalizeDshUrl, defaultCredentialsPath } from
 import { ClaudeAdapter } from './claude.js';
 import { CodexAdapter } from './codex.js';
 import { assessDshVersion, computeCompatStatus, emptyFeatures, TESTED_DSH_VERSIONS } from './compat.js';
-import { DshClient, DshEventStream, DshRpcError } from './dsh.js';import { AgentRegistry, clampText, mapDshSessionItem, sortAgents } from './registry.js';
+import { DshClient, DshEventStream, DshRpcError } from './dsh.js';
+import { parseTurns } from './history.js';import { AgentRegistry, clampText, mapDshSessionItem, sortAgents } from './registry.js';
 import { MockEngine } from './mock.js';
 import { DEFAULT_DISCOVERY_PORT, DiscoveryResponder, PairingManager } from './pairing.js';
 import { runSelfTest } from './selftest.js';
@@ -35,6 +36,7 @@ const DEMO_STEP_MS = 4_000;
 const OUTPUT_ENRICH_LIMIT = 8;
 const CONTEXT_ENRICH_LIMIT = 6;
 const CONTEXT_CACHE_MS = 60_000;
+const HISTORY_CACHE_MS = 30_000;
 const DEFAULT_PRESET = 'minimal';
 const EVENT_MAX_ATTEMPTS = 50;
 const READ_ONLY_SOURCE_PREFIXES = ['claude-code:', 'codex:'];
@@ -100,6 +102,7 @@ class LiveEngine {
     this._outputCache = new Map();
     this._lastOutputAt = new Map();
     this._contextCache = new Map();
+    this._historyCache = new Map();
     this._prevRunning = new Set();
     this._lastLogSignature = '';
     this._lastErrorCode = '';
@@ -371,6 +374,88 @@ class LiveEngine {
     for (const state of this._fileSources.values()) agents.push(...state.agents.values());
     const sorted = sortAgents(agents);
     return this.maxAgents > 0 ? sorted.slice(0, this.maxAgents) : sorted;
+  }
+
+  /**
+   * One-step conversation history for the headset pager.
+   *
+   * offset=1 → the most recent completed turn before the live card (or the latest
+   * completed turn when the current turn is still open); offset=2 → one turn older.
+   * Returns one {turn,prompt,response} pair plus hasMore.
+   * @param {string} agentId
+   * @param {number} [offset]
+   */
+  async getHistory(agentId, offset = 1) {
+    if (!this.dsh || typeof agentId !== 'string' || !agentId.startsWith('dsh:')) {
+      return { turns: [], total: 0, hasMore: false, offset };
+    }
+    const sessionId = agentId.slice('dsh:'.length);
+    const requested = Math.max(1, Math.trunc(Number(offset) || 1));
+    let cache = this._historyCache.get(sessionId);
+    if (!cache || Date.now() - cache.at > HISTORY_CACHE_MS) {
+      cache = { records: [], oldestSeq: null, hasMore: true, at: Date.now() };
+      this._historyCache.set(sessionId, cache);
+    }
+
+    let parsed = parseTurns(cache.records);
+    let pageFetches = 0;
+    while (pageFetches < 10) {
+      const skip = parsed.openTurn ? 0 : 1;
+      const targetIndex = parsed.turns.length - 1 - skip - (requested - 1);
+      if (targetIndex >= 0 || !cache.hasMore) break;
+      const fetched = await this._fetchHistoryPage(sessionId, cache);
+      if (!fetched) break;
+      parsed = parseTurns(cache.records);
+      pageFetches += 1;
+    }
+    cache.at = Date.now();
+
+    const skip = parsed.openTurn ? 0 : 1;
+    const targetIndex = parsed.turns.length - 1 - skip - (requested - 1);
+    if (targetIndex < 0) {
+      return { turns: [], total: parsed.turns.length, hasMore: false, offset: requested };
+    }
+    const turn = parsed.turns[targetIndex];
+    return {
+      turns: [
+        {
+          turn: turn.turn,
+          prompt: clampText(turn.prompt, 50_000),
+          response: clampText(turn.response, 50_000),
+          at: turn.at || null,
+        },
+      ],
+      total: parsed.turns.length,
+      hasMore: targetIndex > 0 || cache.hasMore === true,
+      offset: requested,
+      openTurn: parsed.openTurn,
+    };
+  }
+
+  /** @param {string} sessionId @param {object} cache @returns {Promise<boolean>} */
+  async _fetchHistoryPage(sessionId, cache) {
+    const page = await this.dsh.sessionPage(sessionId, {
+      beforeSeq: Number.isFinite(cache.oldestSeq) ? cache.oldestSeq : undefined,
+      maxMessages: 60,
+    });
+    const records = Array.isArray(page?.records) ? page.records : [];
+    const seqs = records.map((record) => Number(record?.event?.seq)).filter(Number.isFinite);
+    if (seqs.length === 0) {
+      cache.hasMore = false;
+      return false;
+    }
+    const firstSeq = Math.min(...seqs);
+    if (Number.isFinite(cache.oldestSeq) && firstSeq >= cache.oldestSeq) {
+      cache.hasMore = false;
+      return false;
+    }
+    const existing = new Set(cache.records.map((record) => record?.event?.seq));
+    const prepend = records.filter((record) => !existing.has(record?.event?.seq));
+    cache.records = [...prepend, ...cache.records];
+    cache.oldestSeq = firstSeq;
+    cache.hasMore = page?.hasMore !== false && cache.records.length < 20_000;
+    if (cache.records.length > 24_000) cache.records = cache.records.slice(-24_000);
+    return true;
   }
 
   /**
