@@ -31,6 +31,7 @@ import com.pico.spatial.ui.design.Text
 import com.pico.spatial.ui.foundation.geometry.NormalizedPoint3D
 import com.pico.spatial.ui.foundation.window.Augment
 import com.pico.spatial.ui.foundation.window.AugmentContentAlignment
+import com.pico.spatial.ui.platform.containers.LocalSpatialNavigator
 import kotlinx.coroutines.delay
 
 /**
@@ -42,6 +43,7 @@ import kotlinx.coroutines.delay
 @Composable
 fun NotificationHost() {
     val state = AppStore.state
+    val navigator = LocalSpatialNavigator.current
     val notification = state.latestNotification
     var shownId by remember { mutableStateOf<String?>(null) }
     var visible by remember { mutableStateOf(false) }
@@ -130,7 +132,10 @@ fun NotificationHost() {
                         Text("忽略")
                     }
                     Button(onClick = {
-                        notification.agentId?.let { AppStore.selectAgent(it) }
+                        notification.agentId?.let {
+                            AppStore.selectAgent(it)
+                            navigator.openWindowContainer("AgentDetail", tag = "detail")
+                        }
                         AppStore.markNotificationRead(notification.id)
                         AppStore.setOnboardingVisible(false)
                         AppStore.setConnectVisible(false)

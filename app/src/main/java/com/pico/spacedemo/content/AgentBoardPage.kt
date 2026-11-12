@@ -25,6 +25,7 @@ import com.pico.spatial.ui.design.Button
 import com.pico.spatial.ui.design.Divider
 import com.pico.spatial.ui.design.PicoTheme
 import com.pico.spatial.ui.design.Text
+import com.pico.spatial.ui.platform.containers.LocalSpatialNavigator
 
 /** 首屏与每次「加载更多」的增量。 */
 private const val PAGE_SIZE = 60
@@ -74,7 +75,8 @@ private fun sourceAccent(filter: SourceFilter): Color = when (filter) {
 @Composable
 fun AgentBoardPage() {
     val state = AppStore.state
-    val selectedId = state.selectedAgent?.id
+    val navigator = LocalSpatialNavigator.current
+    val selectedId = state.selectedAgentId
     var filter by remember { mutableStateOf(BoardFilter.ACTIVE) }
     var sourceFilter by remember { mutableStateOf(SourceFilter.ALL) }
     var visibleCount by remember(filter, sourceFilter) { mutableStateOf(PAGE_SIZE) }
@@ -105,6 +107,11 @@ fun AgentBoardPage() {
                     color = PicoTheme.colorScheme.labelSecondary,
                     style = PicoTheme.typography.bodySmall,
                 )
+                Text(
+                    text = "点击 Agent 卡片打开会话详情",
+                    color = PicoTheme.colorScheme.labelTertiary,
+                    style = PicoTheme.typography.bodySmall,
+                )
             }
             if (state.serverMode.equals("demo", ignoreCase = true)) {
                 Text(
@@ -114,6 +121,13 @@ fun AgentBoardPage() {
                     modifier = Modifier.padding(end = 8.dp),
                 )
             }
+            Button(onClick = { navigator.openWindowContainer("Wallet", tag = "wallet") }) {
+                Text("钱包")
+            }
+            Button(onClick = { navigator.openWindowContainer("Settings", tag = "settings") }) {
+                Text("设置")
+            }
+            NotificationBadge()
             ConnectionPill(state.connection)
         }
 
@@ -197,7 +211,10 @@ fun AgentBoardPage() {
                 AgentCard(
                     agent = agent,
                     selected = agent.id == selectedId,
-                    onClick = { AppStore.selectAgent(agent.id) },
+                    onClick = {
+                        AppStore.selectAgent(agent.id)
+                        navigator.openWindowContainer("AgentDetail", tag = "detail")
+                    },
                 )
             }
 

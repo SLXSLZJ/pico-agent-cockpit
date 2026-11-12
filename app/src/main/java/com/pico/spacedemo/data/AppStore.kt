@@ -96,20 +96,11 @@ object AppStore {
     }
 
     /**
-     * 选择优先级：新的待审批/待回答 Agent 优先浮到主窗（注意力路由），
-     * 否则保持用户当前选择；没有选择时落到第一个可用 Agent。
+     * 看板是首页：冷启动不自动选中任何 Agent，点卡片 / 通知「查看」才设置 selectedAgentId。
+     * 保留当前选择，只在它从列表中消失时清空。
      */
-    private fun selectionFor(agents: List<Agent>, currentId: String?): String? {
-        val current = agents.firstOrNull { it.id == currentId }
-        val pendingAgent = agents
-            .filter { it.pending.isNotEmpty() && !it.status.isUnavailable }
-            .minByOrNull { if (it.status == AgentStatus.WAITING_APPROVAL) 0 else 1 }
-        return when {
-            pendingAgent != null && current?.pending.isNullOrEmpty() -> pendingAgent.id
-            current != null -> current.id
-            else -> agents.firstOrNull { !it.status.isUnavailable }?.id
-        }
-    }
+    private fun selectionFor(agents: List<Agent>, currentId: String?): String? =
+        agents.firstOrNull { it.id == currentId }?.id
 
     /**
      * 清空内置演示快照，避免真实连接建立后 mock Agent / 演示账户残留。

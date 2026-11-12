@@ -207,4 +207,13 @@ object BridgeConfig {
         stored.edit()?.remove("debug_notification_title")?.apply()
         return title
     }
+
+    /** 开发/验收辅助：预置 `debug_open_detail=true` 时，首页自动打开第一个 Agent 的详情窗。 */
+    @Synchronized
+    fun consumeDebugOpenDetail(): Boolean {
+        val stored = prefs ?: return false
+        if (!stored.getBoolean("debug_open_detail", false)) return false
+        stored.edit()?.putBoolean("debug_open_detail", false)?.apply()
+        return true
+    }
 }

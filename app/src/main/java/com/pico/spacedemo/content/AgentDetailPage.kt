@@ -29,19 +29,16 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.pico.spacedemo.data.Agent
 import com.pico.spacedemo.data.AppStore
-import com.pico.spacedemo.data.ConnectionStatus
 import com.pico.spacedemo.data.Pending
 import com.pico.spacedemo.data.actionLabel
 import com.pico.spacedemo.net.BridgeClient
 import com.pico.spacedemo.net.BridgeConfig
 import com.pico.spacedemo.net.HistoryClient
 import com.pico.spatial.ui.design.Button
-import com.pico.spatial.ui.design.Divider
 import com.pico.spatial.ui.design.LinearProgressIndicator
 import com.pico.spatial.ui.design.PicoTheme
 import com.pico.spatial.ui.design.Text
 import com.pico.spatial.ui.design.TextField
-import com.pico.spatial.ui.platform.containers.LocalSpatialNavigator
 import org.json.JSONObject
 
 /**
@@ -51,36 +48,15 @@ import org.json.JSONObject
  */
 @Composable
 fun AgentDetailPage() {
-    val state = AppStore.state
-    // 首次启动先给引导页：演示 / 连接电脑两条路径；完成一次后不再出现。
-    if (state.showOnboarding) {
-        OnboardingPage()
-        return
-    }
-    if (state.showConnect) {
-        ConnectPage(onClose = { AppStore.setConnectVisible(false) })
-        return
-    }
-
-    // SPIKE DEMO：自动打开副窗，便于无手势环境下验证多窗口；正式版改为工具栏按钮。
-    val navigator = LocalSpatialNavigator.current
-    LaunchedEffect(Unit) {
-        navigator.openWindowContainer("AgentBoard")
-        navigator.openWindowContainer("Wallet")
-        if (BridgeConfig.consumeDebugOpenConnect()) {
-            AppStore.setConnectVisible(true)
-        }
-    }
-
-    val agent = state.selectedAgent
+    // 会话详情是次级窗口：从看板卡片或通知「查看」进入，因此这里不再负责引导/连接，
+    // 也不再展示产品级标题，直接从选中 Agent 的身份与状态开始。
+    val agent = AppStore.state.selectedAgent
     val scrollState = rememberScrollState()
 
-    // 切换 Agent 时回到顶部，让「最近输出」从第一行开始阅读，而不是停在上一会话的滚动位置。
+    // 切换 Agent 时回到顶部，让「最近对话」从第一行开始阅读。
     LaunchedEffect(agent?.id) {
         scrollState.scrollTo(0)
     }
-
-    SnackToastEffect()
 
     Column(
         modifier = Modifier
@@ -89,39 +65,8 @@ fun AgentDetailPage() {
             .padding(28.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp),
     ) {
-        Row(
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(8.dp),
-        ) {
-            Column(
-                modifier = Modifier.weight(1f),
-                verticalArrangement = Arrangement.spacedBy(2.dp),
-            ) {
-                Text(
-                    text = "Agent 驾驶舱",
-                    color = PicoTheme.colorScheme.labelPrimary,
-                    style = PicoTheme.typography.headlineLarge.copy(fontSize = 34.sp),
-                )
-                Text(
-                    text = bridgeSubtitle(state.connection, state.serverName, state.serverVersion),
-                    color = PicoTheme.colorScheme.labelSecondary,
-                    style = PicoTheme.typography.bodySmall,
-                )
-            }
-            NotificationBadge()
-            ConnectionPill(state.connection)
-        }
-
-        Divider()
-
-        val isDemoBridge = state.connection != ConnectionStatus.DEMO &&
-            state.serverMode.equals("demo", ignoreCase = true)
-        if (state.connection == ConnectionStatus.DEMO || isDemoBridge) {
-            DemoModeBanner(bridgeDemo = isDemoBridge)
-        }
-
         if (agent == null) {
-            EmptyCard("尚未收到 Agent 数据。PC 桥不可用时会自动进入演示模式，请稍候…")
+            EmptyCard("请先从 Agent 看板选择一个会话")
         } else {
             AgentHeader(agent)
 
@@ -174,15 +119,6 @@ fun AgentDetailPage() {
             }
         }
     }
-}
-
-private fun bridgeSubtitle(
-    connection: ConnectionStatus,
-    serverName: String,
-    serverVersion: String,
-): String = when (connection) {
-    ConnectionStatus.DEMO -> "Spatial Bridge · 内置演示数据（未连接 PC 桥）"
-    else -> "Spatial Bridge · ${serverName.ifBlank { "未连接" }} ${serverVersion}".trim()
 }
 
 @Composable
@@ -592,7 +528,6 @@ private fun AgentUsageCard(agent: Agent) {
 
 @Composable
 private fun AgentActionRow(agent: Agent) {
-    val navigator = LocalSpatialNavigator.current
     Row(
         modifier = Modifier.fillMaxWidth(),
         horizontalArrangement = Arrangement.spacedBy(10.dp),
@@ -618,16 +553,6 @@ private fun AgentActionRow(agent: Agent) {
         }
         Button(onClick = { BridgeClient.refresh() }) {
             Text("刷新")
-        }
-        Spacer(Modifier.weight(1f))
-        Button(onClick = { navigator.openWindowContainer("AgentBoard") }) {
-            Text("Agent 看板")
-        }
-        Button(onClick = { navigator.openWindowContainer("Wallet") }) {
-            Text("钱包")
-        }
-        Button(onClick = { navigator.openWindowContainer("Settings") }) {
-            Text("设置")
         }
     }
 }

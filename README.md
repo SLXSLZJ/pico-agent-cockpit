@@ -1,6 +1,6 @@
 # Agent 驾驶舱（PICO Space Program 2026 · PICO Spatial 赛道）
 
-头显里的「AI 同事座舱」：把电脑上多个 AI Agent（DSH / Claude Code / Codex）的状态、待办、产出、账户额度变成周围的空间化面板；凝视+捏合审批、快捷指令/语音下命令，Agent 完成一轮输出时在主窗下沿弹出空间通知，**不串流桌面**。
+头显里的「AI 同事座舱」：主窗是 Agent 看板首页，点卡片进入单会话详情；把电脑上多个 AI Agent（DSH / Claude Code / Codex）的状态、待办、产出、账户额度变成周围的空间化面板；凝视+捏合审批、快捷指令/语音下命令，Agent 完成一轮输出时弹出空间通知，**不串流桌面**。
 
 > 参赛方向最终以 `docs/research/agent-cockpit-feasibility.md` 为准；当前处于 MVP W3（首次引导 / 演示模式 / 局域网配对 / 评委体验包）。
 

@@ -247,11 +247,9 @@ data class AppState(
     /** 当前需要弹空间通知卡的最新一条。 */
     val latestNotification: AppNotification?
         get() = notifications.firstOrNull()
-    /** 当前选中；默认优先可用（非「需迁移」）的 Agent，避免一进来就停在旧会话上。 */
+    /** 当前选中；由看板卡片点击 / 通知「查看」显式设置，冷启动为 null。 */
     val selectedAgent: Agent?
         get() = agents.firstOrNull { it.id == selectedAgentId }
-            ?: agents.firstOrNull { !it.status.isUnavailable }
-            ?: agents.firstOrNull()
 
     val pendingTotal: Int
         get() = agents.sumOf { it.pending.size }

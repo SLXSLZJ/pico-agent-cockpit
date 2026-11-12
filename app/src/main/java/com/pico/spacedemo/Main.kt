@@ -1,8 +1,8 @@
 package com.pico.spacedemo
 
 import androidx.compose.ui.unit.dp
-import com.pico.spacedemo.content.AgentBoardPage
 import com.pico.spacedemo.content.AgentDetailPage
+import com.pico.spacedemo.content.HomePage
 import com.pico.spacedemo.content.NotificationHost
 import com.pico.spacedemo.content.SettingsPage
 import com.pico.spacedemo.content.WalletPage
@@ -16,8 +16,11 @@ import com.pico.spatial.ui.foundation.dsl.WindowContainer
 import com.pico.spatial.ui.foundation.dsl.WindowContainerSize
 
 /**
- * 主窗为默认容器（Manifest: YourPlanarWindowContainer）。
- * 副窗固定以主窗为锚点：看板在主窗右侧、钱包在主窗下方，避免新窗抢占主视野。
+ * 主窗 = Agent 看板（根目录/首页）。
+ * 详情、钱包、设置都是次级窗口：
+ * - 会话详情：点击看板卡片 / 通知「查看」时打开，位于主窗右侧；
+ * - 钱包：主窗下方，从看板按钮打开；
+ * - 设置：主窗上方，从看板按钮打开。
  */
 private const val MAIN_WINDOW_ID = "YourPlanarWindowContainer"
 
@@ -25,27 +28,21 @@ fun mainApp(scope: SpatialAppScope) =
     with(scope) {
         DefaultWindowContainer {
             PicoTheme {
-                // SnackbarHost 负责展示 action.result / 设置保存等 toast；
-                // PicoTheme 自身不包含 host，需要显式包裹。
+                // SnackbarHost 负责展示首页 action.result / 设置保存等 toast。
                 SnackbarHost {
-                    AgentDetailPage()
+                    HomePage()
                     // 空间通知浮层：完成/待处理时从主窗下沿弹出，不打断当前操作。
                     NotificationHost()
                 }
             }
         }
         WindowContainer(
-            id = "AgentBoard",
+            id = "AgentDetail",
             form = Form.Planar,
-            defaultSize = WindowContainerSize(width = 900.dp, height = 640.dp),
-            placement = {
-                containers.firstOrNull { it.id == MAIN_WINDOW_ID }
-                    ?.let { Placement.right(it) }
-                    ?: Placement.none()
-            },
+            defaultSize = WindowContainerSize(width = 760.dp, height = 780.dp),
         ) {
             PicoTheme {
-                AgentBoardPage()
+                AgentDetailPage()
             }
         }
         WindowContainer(
@@ -62,9 +59,6 @@ fun mainApp(scope: SpatialAppScope) =
                 WalletPage()
             }
         }
-        // 连接电脑：作为主窗页面显示（AgentDetailPage 根据 AppStore.showConnect 渲染），
-        // 不再单独开 WindowContainer，避免新窗口被摆到视野外。
-        // 设置窗口不自动打开；主窗动作栏「设置」按钮通过 navigator 打开。
         WindowContainer(
             id = "Settings",
             form = Form.Planar,
