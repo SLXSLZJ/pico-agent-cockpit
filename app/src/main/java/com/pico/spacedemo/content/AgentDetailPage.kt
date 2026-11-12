@@ -24,7 +24,6 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -476,43 +475,56 @@ private fun AgentOutputCard(agent: Agent) {
 }
 
 /**
- * DSH 风格的对话轮次选择器：右侧一列细条代表每一轮，当前轮高亮；
- * 点击任意一条跳到该轮（本地只加载这一轮内容）。
+ * DSH 风格对话轮次滑轨（像素比例按 DSH 截图复刻）：
+ * - 深色细长轨道，每轮一根右对齐的短横条；
+ * - 条高约 3dp、条宽 = 3×条高，条间距 ≈ 2.5×条高；
+ * - 选中条向左伸长约 2.3×（左端突出），白色高亮。
+ * 轨道高度按轮数压缩，全部轮次同屏可见，点击任意一轮跳转。
  */
 @Composable
 private fun TurnRail(total: Int, selected: Int, onSelect: (Int) -> Unit) {
-    val itemHeight = 12.dp
-    val spacing = 3.dp
-    val scrollState = rememberScrollState()
-    val density = LocalDensity.current
+    if (total <= 0) return
+    val maxRailHeight = 420f
+    val pitch = (maxRailHeight / total).coerceIn(3.2f, 12f).dp
+    val barHeight = (pitch.value * 0.30f).coerceIn(2f, 4f).dp
+    val normalWidth = (barHeight.value * 3f).dp
+    val selectedWidth = (barHeight.value * 7f).dp
+    val railWidth = selectedWidth + 8.dp
+    val normalColor = androidx.compose.ui.graphics.Color(0xFF313133)
+    val selectedColor = androidx.compose.ui.graphics.Color(0xFFF9FAFB)
+    val trackColor = androidx.compose.ui.graphics.Color(0xFF151517)
 
-    LaunchedEffect(selected, total) {
-        val index = (selected - 1).coerceIn(0, (total - 1).coerceAtLeast(0))
-        val target = with(density) { ((itemHeight + spacing) * index).roundToPx() }
-        scrollState.animateScrollTo(target)
-    }
-
-    Column(
+    Box(
         modifier = Modifier
-            .width(56.dp)
-            .height(240.dp)
-            .verticalScroll(scrollState)
-            .padding(vertical = 4.dp),
-        verticalArrangement = Arrangement.spacedBy(spacing),
+            .width(railWidth)
+            .height((pitch.value * total + 8f).dp)
+            .clip(RoundedCornerShape(8.dp))
+            .background(trackColor),
     ) {
-        for (turn in 1..total) {
-            val isSelected = turn == selected
-            Box(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .height(itemHeight)
-                    .clip(RoundedCornerShape(3.dp))
-                    .background(
-                        if (isSelected) PicoTheme.colorScheme.labelPrimary
-                        else PicoTheme.colorScheme.dividerLine,
+        Column(
+            modifier = Modifier
+                .fillMaxSize()
+                .padding(horizontal = 4.dp, vertical = 4.dp),
+        ) {
+            for (turn in 1..total) {
+                val isSelected = turn == selected
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(pitch)
+                        .clickable { onSelect(turn) },
+                    horizontalArrangement = Arrangement.End,
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .width(if (isSelected) selectedWidth else normalWidth)
+                            .height(barHeight)
+                            .clip(RoundedCornerShape((barHeight.value / 2).dp))
+                            .background(if (isSelected) selectedColor else normalColor),
                     )
-                    .clickable { onSelect(turn) },
-            )
+                }
+            }
         }
     }
 }
