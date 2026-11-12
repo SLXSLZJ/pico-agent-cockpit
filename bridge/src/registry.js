@@ -56,6 +56,8 @@ export function mapDshSessionItem(item, overlay = {}) {
   const turns = Array.isArray(values.turnOutline) ? values.turnOutline : [];
   const lastTurn = turns[turns.length - 1];
   const lastUserInput = lastTurn?.prompt ? clampText(lastTurn.prompt, 50_000) : undefined;
+  const turnCount =
+    Number(values.sessionStats?.turns) || Number(lastTurn?.turn) || undefined;
 
   const title = clampText(
     values.title ||
@@ -77,6 +79,7 @@ export function mapDshSessionItem(item, overlay = {}) {
     // 迁移不可用的会话没有「最近输出」——不要把它伪装成输出，单独放 unavailableReason。
     lastOutput: lastOutput ?? undefined,
     lastUserInput: migrationRequired ? undefined : lastUserInput,
+    turnCount: migrationRequired ? undefined : turnCount,
     unavailableReason: migrationRequired
       ? '该会话由旧版 DSH（0.1.7）创建；在 DSH 桌面版中打开该会话即可自动完成迁移，之后点刷新就能在这里查看。'
       : undefined,

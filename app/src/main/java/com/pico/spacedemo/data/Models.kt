@@ -109,6 +109,8 @@ data class Agent(
     val lastOutput: LastOutput? = null,
     /** 最近一轮用户指令（来自 DSH turnOutline），用于「最近对话」卡片。 */
     val lastUserInput: String? = null,
+    /** 会话总轮次数（DSH sessionStats.turns），用于对话轮次选择器。 */
+    val turnCount: Int = 0,
     /** 不可用原因（如旧版会话待迁移），与「最近输出」区分。 */
     val unavailableReason: String? = null,
     val usage: Usage? = null,

@@ -132,6 +132,7 @@ object Protocol {
                 LastOutput(text = it.optString("text"), at = it.optLong("at"))
             },
             lastUserInput = json.textOrNull("lastUserInput"),
+            turnCount = json.optInt("turnCount"),
             unavailableReason = json.textOrNull("unavailableReason"),
             usage = json.optJSONObject("usage")?.let(::parseUsage),
             capabilities = Capabilities(

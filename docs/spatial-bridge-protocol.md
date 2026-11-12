@@ -61,6 +61,7 @@
   ],
   "lastOutput": { "text": "已修复 3 个用例…", "at": 1762840000000 },
   "lastUserInput": "请修复登录接口的空 token 处理，并补充回归测试。", // 最近一轮用户指令（来自 DSH turnOutline）
+  "turnCount": 43, // 会话总轮次（DSH sessionStats.turns），对话轮次选择器用
   "usage": { "inputTokens": 1234, "outputTokens": 567, "cacheReadTokens": 890, "contextUsed": 12345, "contextWindow": 128000, "cost": 0.12 },
   "capabilities": { "send": true, "approve": true, "cancel": true, "upload": true },
   "updatedAt": 1762840000000

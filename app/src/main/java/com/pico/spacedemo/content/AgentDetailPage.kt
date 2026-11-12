@@ -1,13 +1,19 @@
 package com.pico.spacedemo.content
 
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -17,6 +23,8 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -267,14 +275,17 @@ private fun AgentOutputCard(agent: Agent) {
     var historyLoading by remember(agent.id) { mutableStateOf(false) }
     var historyHasMore by remember(agent.id) { mutableStateOf(true) }
     var historyError by remember(agent.id) { mutableStateOf<String?>(null) }
+    var historyTotal by remember(agent.id) { mutableStateOf(0) }
+    var historyRequestKey by remember(agent.id) { mutableStateOf(0) }
     val canPage = agent.source == "dsh"
+    val totalTurns = maxOf(agent.turnCount, historyTotal)
 
     LaunchedEffect(agent.id) {
         val debugOffset = BridgeConfig.consumeDebugHistoryOffset() ?: return@LaunchedEffect
         if (canPage) historyOffset = debugOffset
     }
 
-    LaunchedEffect(agent.id, historyOffset) {
+    LaunchedEffect(agent.id, historyOffset, historyRequestKey) {
         if (historyOffset <= 0) {
             historyTurn = null
             historyError = null
@@ -289,9 +300,14 @@ private fun AgentOutputCard(agent: Agent) {
             onSuccess = { page ->
                 historyLoading = false
                 historyHasMore = page.hasMore
+                historyTotal = maxOf(historyTotal, page.total)
                 if (page.turn == null) {
                     historyTurn = null
-                    historyError = "已经是该会话最早的一轮对话"
+                    historyError = if (page.hasMore) {
+                        "历史页较多，点「重试」继续加载"
+                    } else {
+                        "已经是该会话最早的一轮对话"
+                    }
                 } else {
                     historyTurn = page.turn
                 }
@@ -304,6 +320,7 @@ private fun AgentOutputCard(agent: Agent) {
     }
 
     val onLatest = historyOffset == 0
+    val selectedTurn = if (onLatest) totalTurns else (totalTurns - historyOffset).coerceAtLeast(1)
     val shownUserInput = if (onLatest) {
         agent.lastUserInput?.ifBlank { null }
     } else {
@@ -318,100 +335,184 @@ private fun AgentOutputCard(agent: Agent) {
     SurfaceCard {
         Row(
             modifier = Modifier.fillMaxWidth(),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            horizontalArrangement = Arrangement.spacedBy(12.dp),
         ) {
-            Text(
-                text = "最近对话",
+            Column(
                 modifier = Modifier.weight(1f),
-                color = PicoTheme.colorScheme.labelPrimary,
-                style = PicoTheme.typography.titleMedium,
-            )
-            if (canPage) {
-                Text(
-                    text = if (onLatest) "最新" else "第 $historyOffset 轮前",
-                    color = PicoTheme.colorScheme.labelTertiary,
-                    style = PicoTheme.typography.bodySmall,
-                )
-                Button(
-                    onClick = { historyOffset += 1 },
-                    enabled = !historyLoading && (onLatest || historyHasMore),
+                verticalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
                 ) {
-                    Text("上一轮")
-                }
-                if (!onLatest) {
-                    Button(onClick = { historyOffset = 0 }) {
-                        Text("回到最新")
+                    Text(
+                        text = "最近对话",
+                        modifier = Modifier.weight(1f),
+                        color = PicoTheme.colorScheme.labelPrimary,
+                        style = PicoTheme.typography.titleMedium,
+                    )
+                    if (canPage) {
+                        Text(
+                            text = if (onLatest) {
+                                "最新" + if (totalTurns > 0) " · 共 $totalTurns 轮" else ""
+                            } else {
+                                "历史第 $selectedTurn 轮"
+                            },
+                            color = PicoTheme.colorScheme.labelTertiary,
+                            style = PicoTheme.typography.bodySmall,
+                        )
+                        Button(
+                            onClick = {
+                                historyOffset += 1
+                            },
+                            enabled = !historyLoading &&
+                                (onLatest || historyHasMore || historyError != null),
+                        ) {
+                            Text("上一轮")
+                        }
+                        if (!onLatest) {
+                            Button(onClick = { historyOffset = 0 }) {
+                                Text("回到最新")
+                            }
+                        }
                     }
                 }
-            }
-        }
 
-        if (!onLatest) {
-            when {
-                historyLoading -> Text(
-                    text = "正在加载上一轮对话…",
-                    color = PicoTheme.colorScheme.labelTertiary,
-                    style = PicoTheme.typography.bodySmall,
-                )
+                if (!onLatest) {
+                    when {
+                        historyLoading -> Text(
+                            text = "正在加载上一轮对话…",
+                            color = PicoTheme.colorScheme.labelTertiary,
+                            style = PicoTheme.typography.bodySmall,
+                        )
 
-                historyError != null -> Text(
-                    text = historyError.orEmpty(),
-                    color = PicoTheme.colorScheme.error,
-                    style = PicoTheme.typography.bodySmall,
-                )
+                        historyError != null -> Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        ) {
+                            Text(
+                                text = historyError.orEmpty(),
+                                modifier = Modifier.weight(1f),
+                                color = PicoTheme.colorScheme.error,
+                                style = PicoTheme.typography.bodySmall,
+                            )
+                            Button(onClick = { historyRequestKey += 1 }) {
+                                Text("重试")
+                            }
+                        }
 
-                else -> historyTurn?.let {
+                        else -> historyTurn?.let {
+                            Text(
+                                text = "历史第 ${it.turn} 轮" + (it.at?.let { at -> " · ${formatClock(at)}" } ?: ""),
+                                color = PicoTheme.colorScheme.labelTertiary,
+                                style = PicoTheme.typography.labelSmall,
+                            )
+                        }
+                    }
+                }
+
+                if (shownUserInput != null) {
                     Text(
-                        text = "历史第 ${it.turn} 轮" + (it.at?.let { at -> " · ${formatClock(at)}" } ?: ""),
+                        text = "你",
                         color = PicoTheme.colorScheme.labelTertiary,
                         style = PicoTheme.typography.labelSmall,
                     )
-                }
-            }
-        }
-
-        if (shownUserInput != null) {
-            Text(
-                text = "你",
-                color = PicoTheme.colorScheme.labelTertiary,
-                style = PicoTheme.typography.labelSmall,
-            )
-            Text(
-                text = shownUserInput,
-                color = PicoTheme.colorScheme.labelPrimary,
-                style = PicoTheme.typography.bodyMedium,
-            )
-            Text(
-                text = "Agent",
-                color = PicoTheme.colorScheme.labelTertiary,
-                style = PicoTheme.typography.labelSmall,
-            )
-        } else if (onLatest) {
-            Text(
-                text = "暂无用户指令（历史会话可能未携带）",
-                color = PicoTheme.colorScheme.labelTertiary,
-                style = PicoTheme.typography.bodySmall,
-            )
-        }
-
-        if (shownOutput == null) {
-            Text(
-                text = if (onLatest) "暂无输出" else "暂无该轮输出",
-                color = PicoTheme.colorScheme.labelSecondary,
-                style = PicoTheme.typography.bodyMedium,
-            )
-        } else {
-            MarkdownText(markdown = shownOutput)
-            if (onLatest) {
-                agent.lastOutput?.let {
                     Text(
-                        text = "更新于 ${formatClock(it.at)}",
+                        text = shownUserInput,
+                        color = PicoTheme.colorScheme.labelPrimary,
+                        style = PicoTheme.typography.bodyMedium,
+                    )
+                    Text(
+                        text = "Agent",
+                        color = PicoTheme.colorScheme.labelTertiary,
+                        style = PicoTheme.typography.labelSmall,
+                    )
+                } else if (onLatest) {
+                    Text(
+                        text = "暂无用户指令（历史会话可能未携带）",
                         color = PicoTheme.colorScheme.labelTertiary,
                         style = PicoTheme.typography.bodySmall,
                     )
                 }
+
+                if (shownOutput == null) {
+                    Text(
+                        text = if (onLatest) "暂无输出" else "暂无该轮输出",
+                        color = PicoTheme.colorScheme.labelSecondary,
+                        style = PicoTheme.typography.bodyMedium,
+                    )
+                } else {
+                    MarkdownText(markdown = shownOutput)
+                    if (onLatest) {
+                        agent.lastOutput?.let {
+                            Text(
+                                text = "更新于 ${formatClock(it.at)}",
+                                color = PicoTheme.colorScheme.labelTertiary,
+                                style = PicoTheme.typography.bodySmall,
+                            )
+                        }
+                    }
+                }
             }
+
+            if (canPage && totalTurns > 1) {
+                TurnRail(
+                    total = totalTurns,
+                    selected = selectedTurn,
+                    onSelect = { turn ->
+                        val offset = (totalTurns - turn).coerceAtLeast(0)
+                        if (offset == historyOffset && offset > 0) {
+                            historyRequestKey += 1
+                        } else {
+                            historyOffset = offset
+                        }
+                    },
+                )
+            }
+        }
+    }
+}
+
+/**
+ * DSH 风格的对话轮次选择器：右侧一列细条代表每一轮，当前轮高亮；
+ * 点击任意一条跳到该轮（本地只加载这一轮内容）。
+ */
+@Composable
+private fun TurnRail(total: Int, selected: Int, onSelect: (Int) -> Unit) {
+    val itemHeight = 12.dp
+    val spacing = 3.dp
+    val scrollState = rememberScrollState()
+    val density = LocalDensity.current
+
+    LaunchedEffect(selected, total) {
+        val index = (selected - 1).coerceIn(0, (total - 1).coerceAtLeast(0))
+        val target = with(density) { ((itemHeight + spacing) * index).roundToPx() }
+        scrollState.animateScrollTo(target)
+    }
+
+    Column(
+        modifier = Modifier
+            .width(56.dp)
+            .height(240.dp)
+            .verticalScroll(scrollState)
+            .padding(vertical = 4.dp),
+        verticalArrangement = Arrangement.spacedBy(spacing),
+    ) {
+        for (turn in 1..total) {
+            val isSelected = turn == selected
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(itemHeight)
+                    .clip(RoundedCornerShape(3.dp))
+                    .background(
+                        if (isSelected) PicoTheme.colorScheme.labelPrimary
+                        else PicoTheme.colorScheme.dividerLine,
+                    )
+                    .clickable { onSelect(turn) },
+            )
         }
     }
 }

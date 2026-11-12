@@ -399,7 +399,7 @@ class LiveEngine {
 
     let parsed = parseTurns(cache.records);
     let pageFetches = 0;
-    while (pageFetches < 10) {
+    while (pageFetches < 30) {
       const skip = parsed.openTurn ? 0 : 1;
       const targetIndex = parsed.turns.length - 1 - skip - (requested - 1);
       if (targetIndex >= 0 || !cache.hasMore) break;
@@ -413,7 +413,12 @@ class LiveEngine {
     const skip = parsed.openTurn ? 0 : 1;
     const targetIndex = parsed.turns.length - 1 - skip - (requested - 1);
     if (targetIndex < 0) {
-      return { turns: [], total: parsed.turns.length, hasMore: false, offset: requested };
+      return {
+        turns: [],
+        total: parsed.turns.length,
+        hasMore: cache.hasMore === true,
+        offset: requested,
+      };
     }
     const turn = parsed.turns[targetIndex];
     return {
@@ -436,7 +441,7 @@ class LiveEngine {
   async _fetchHistoryPage(sessionId, cache) {
     const page = await this.dsh.sessionPage(sessionId, {
       beforeSeq: Number.isFinite(cache.oldestSeq) ? cache.oldestSeq : undefined,
-      maxMessages: 60,
+      maxMessages: 120,
     });
     const records = Array.isArray(page?.records) ? page.records : [];
     const seqs = records.map((record) => Number(record?.event?.seq)).filter(Number.isFinite);
@@ -578,6 +583,7 @@ class LiveEngine {
         if (now - cached.at < CONTEXT_CACHE_MS) {
           this._applyContext(agent, cached.contextUsed, cached.contextWindow);
           if (cached.lastUserInput) agent.lastUserInput = cached.lastUserInput;
+          if (cached.turnCount) agent.turnCount = cached.turnCount;
           continue;
         }
         this._contextCache.delete(agent.id);
@@ -611,6 +617,9 @@ class LiveEngine {
         ? clampText(lastPrompt, 50_000)
         : undefined;
       if (lastUserInput) agent.lastUserInput = lastUserInput;
+      const turnCount =
+        Number(projections?.values?.sessionStats?.turns) || Number(turns[turns.length - 1]?.turn) || undefined;
+      if (turnCount) agent.turnCount = turnCount;
       const pressure = projections?.values?.contextPressure;
       if (!pressure) continue;
       const contextUsed = Number(pressure.pressureTokens);
@@ -622,6 +631,7 @@ class LiveEngine {
         contextUsed: Math.max(0, Math.trunc(contextUsed)),
         contextWindow: Math.max(0, Math.trunc(contextWindow)),
         lastUserInput,
+        turnCount,
       });
     }
   }
