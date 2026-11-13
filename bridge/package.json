@@ -10,12 +10,16 @@
     "start:demo": "node src/index.js --mode demo --host 127.0.0.1 --port 8765",
     "start:live": "node src/index.js --mode live --host 127.0.0.1 --port 8765",
     "test-client": "node test-client.js",
-    "test-sources": "node test-sources.js"
+    "test-sources": "node test-sources.js",
+    "remote:login": "node bin/remote-login.js login",
+    "remote:list": "node bin/remote-login.js list"
   },
   "engines": {
     "node": ">=20"
   },
   "dependencies": {
+    "@deepseek-ai/dsh-client-connection": "file:vendor/dsh-client-connection-stub",
+    "ds-harness-remote": "^0.6.4",
     "ssh2": "^1.17.0",
     "ws": "^8.18.0",
     "yaml": "^2.6.0"

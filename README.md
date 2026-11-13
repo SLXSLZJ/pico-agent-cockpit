@@ -40,6 +40,7 @@ pico-cli app launch com.pico.spacedemo
 
 - **评委/用户快速开始：[docs/judge-quickstart.md](docs/judge-quickstart.md)**
 - **SSH 远程 DSH（实验）：[docs/ssh-remote.md](docs/ssh-remote.md)**
+- **DSH Remote 传输原型（实验）：[docs/remote-transport.md](docs/remote-transport.md)**
 - **3 分钟演示视频脚本：[docs/demo-script.md](docs/demo-script.md)**
 - 协议：[docs/spatial-bridge-protocol.md](docs/spatial-bridge-protocol.md)
 - Spike 报告：[docs/spike-report.md](docs/spike-report.md)
