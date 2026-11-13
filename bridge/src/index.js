@@ -185,6 +185,9 @@ class LiveEngine {
       try {
         if (this.options.ssh) {
           const ssh = this.options.ssh;
+          if (ssh.startCommand && this.options.dshToken) {
+            log('[ssh] --ssh-start ignored because --dsh-token was provided');
+          }
           this._sshTunnel = await openSshTunnel({
             host: ssh.host,
             port: ssh.port,
@@ -195,8 +198,11 @@ class LiveEngine {
             hostFingerprint: ssh.fingerprint,
             remoteHost: ssh.remoteHost,
             remotePort: ssh.remotePort,
+            startCommand: ssh.startCommand && !this.options.dshToken ? ssh.startCommand : null,
+            startTimeoutMs: ssh.startTimeoutMs,
             log,
           });
+          if (this._sshTunnel.token) this.options.dshToken = this._sshTunnel.token;
           this.options.dshUrl = `http://127.0.0.1:${this._sshTunnel.port}`;
           this.sshInfo = {
             host: ssh.host,
@@ -206,6 +212,7 @@ class LiveEngine {
             remotePort: ssh.remotePort,
             localPort: this._sshTunnel.port,
             fingerprint: this._sshTunnel.fingerprint,
+            managed: this._sshTunnel.managed,
           };
           log(`[ssh] DSH via ${ssh.user}@${ssh.host}:${ssh.port} -> ${ssh.remoteHost}:${ssh.remotePort}`);
         }
@@ -1388,7 +1395,10 @@ Options:
   --dsh-url <url>           DSH Web base URL (default http://127.0.0.1:10039)
   --dsh-token <token|url>   DSH launch token or launch URL; exchanged for the owner cookie first
   --launch-token <token>    alias of --dsh-token
-  --ssh <user@host[:port]>  reach a remote DSH through an SSH local tunnel (requires --dsh-token)
+  --ssh <user@host[:port]>  reach a remote DSH through an SSH local tunnel
+  --ssh-start               start DSH on the remote host via SSH (default: dsh web --no-open)
+  --ssh-command <command>   custom remote start command (implies --ssh-start)
+  --ssh-start-timeout <ms>  wait for the remote DSH launch URL (default 30000)
   --ssh-key <path>          SSH private key file (or use --ssh-password / PICO_SSH_PASSWORD)
   --ssh-password <password> SSH password (prefer the PICO_SSH_PASSWORD environment variable)
   --ssh-passphrase <text>   private-key passphrase, if any
@@ -1456,6 +1466,11 @@ async function main() {
   if (sshTarget && mode !== 'live') {
     log('[ssh] --ssh is only used in live mode; ignoring it');
   }
+  const sshStartCommand = typeof args.sshCommand === 'string' && args.sshCommand.trim()
+    ? args.sshCommand.trim()
+    : args.sshStart === true
+      ? 'dsh web --no-open'
+      : null;
   const ssh = sshTarget && mode === 'live'
     ? {
         ...sshTarget,
@@ -1465,14 +1480,16 @@ async function main() {
         fingerprint: typeof args.sshFingerprint === 'string' ? args.sshFingerprint : undefined,
         remoteHost: '127.0.0.1',
         remotePort: numberArg(args.sshRemotePort, 10039),
+        startCommand: sshStartCommand,
+        startTimeoutMs: numberArg(args.sshStartTimeout, 30_000),
       }
     : null;
   const dshToken = typeof (args.dshToken ?? args.launchToken) === 'string'
     ? (args.dshToken ?? args.launchToken)
     : undefined;
-  if (ssh && !dshToken) {
-    log('[ssh] remote DSH requires --dsh-token "<launch-url-or-token from the remote DSH>"');
-    log('[ssh] on the remote PC: start DSH, copy its launch URL (contains ?token=...), then rerun this command');
+  if (ssh && !dshToken && !ssh.startCommand) {
+    log('[ssh] remote DSH requires --dsh-token "<launch-url-or-token from the remote DSH>" or --ssh-start');
+    log('[ssh] on the remote PC: start DSH, copy its launch URL, or use --ssh-start to launch it through SSH');
     process.exitCode = 2;
     return;
   }
@@ -1520,9 +1537,12 @@ async function main() {
           hostFingerprint: ssh.fingerprint,
           remoteHost: ssh.remoteHost,
           remotePort: ssh.remotePort,
+          startCommand: ssh.startCommand && !options.dshToken ? ssh.startCommand : null,
+          startTimeoutMs: ssh.startTimeoutMs,
           log,
         });
         selfTestUrl = `http://127.0.0.1:${tunnel.port}`;
+        if (tunnel.token) options.dshToken = tunnel.token;
       }
       const result = await runSelfTest({
         dshUrl: selfTestUrl,
@@ -1640,6 +1660,9 @@ async function main() {
         : null,
       health.ssh
         ? `  SSH host  : ${health.ssh.fingerprint ?? 'unverified (pin it with --ssh-fingerprint on first use)'}`
+        : null,
+      health.ssh?.managed
+        ? '  SSH start : managed (remote DSH launched by bridge)'
         : null,
       mode === 'live' && dshEnabled && health.compat
         ? `  compat    : ${health.compat.status} (tested ${health.compat.testedVersions.join(', ')})`

@@ -10,7 +10,7 @@ PC 侧常驻进程：把本机 DSH（DeepSeek Harness）里的 Agent 会话映�
 - Node.js ESM，无 TS 构建；依赖 `ws`、`yaml`、`ssh2`；Node >= 20 即可运行（Codex `.zst` 解压依赖内置 zstd：Node >= 22.15/24，旧版会跳过压缩 rollout 并在 `/health` 记录）
 - 协议契约：[`docs/spatial-bridge-protocol.md`](../docs/spatial-bridge-protocol.md)
 - DSH API 依据（0.2.2-rc.1 实测）：[`docs/research/dsh-bridge-internal-report.md`](../docs/research/dsh-bridge-internal-report.md)
-- **SSH 远程 DSH（实验）**：[`docs/ssh-remote.md`](../docs/ssh-remote.md)（三步：远端启动 DSH 并复制启动 URL → 本机桥加 `--ssh` → 头显正常配对；SSH 断线自动重连）
+- **SSH 远程 DSH（实验）**：[`docs/ssh-remote.md`](../docs/ssh-remote.md)（最简：远端装好 DSH + SSH → 本机桥 `--ssh user@host --ssh-start` → 头显正常配对；支持托管启动、断线自动重连）
 - 默认端口 `8765`；默认只绑 `127.0.0.1`；spike 用明文 WS + 固定 dev token，**仅供本机/可信局域网开发使用**
 
 ## 1. 快速开始

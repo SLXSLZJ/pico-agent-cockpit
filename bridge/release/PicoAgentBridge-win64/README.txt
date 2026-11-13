@@ -35,14 +35,16 @@ PICO Agent Bridge (Windows x64)
 --------------------------
 不需要头显与远端电脑在同一 Wi-Fi：头显仍连本机桥，桥通过 SSH 访问远端 DSH。
 
-1. 远端电脑启动 DSH，复制启动 URL（含 ?token=...）；
-2. 编辑 StartBridge-ssh.example.bat 里的 3 个变量（SSH 目标、私钥、启动 URL），
-   改名为 StartBridge-ssh.bat 后双击；
-   - 密码登录：先在 PowerShell 里设置 PICO_SSH_PASSWORD，并在 bat 里去掉 --ssh-key；
+最简（推荐）：
+1. 远端电脑已安装 DSH，并开启 SSH Server；
+2. 编辑 StartBridge-ssh.example.bat 里的 SSH 目标与私钥路径，双击运行；
+   - 桥会自动在远端执行 `dsh web --no-open` 并读取启动 token；
+   - dsh 不在 PATH 时，把 --ssh-start 换成 --ssh-command "<完整路径>/dsh web --no-open"；
 3. 头显照常「连接我的电脑 → 自动发现 → 输入配对码」，看板显示远端 DSH 会话。
 
+只连接已运行的 DSH：去掉 --ssh-start，加 --dsh-token "<远端启动 URL>"。
 首次连接会打印 SSH 主机指纹，核对后可在命令里加 --ssh-fingerprint 固定。
-完整说明：docs/ssh-remote.md（仓库内）。
+完整说明：ssh-remote.md（仓库内）。
 
 常见问题
 --------

@@ -7,18 +7,18 @@
 头显 ──局域网──> 本机桥 ──SSH 隧道──> 远程电脑 127.0.0.1:10039 (DSH)
 ```
 
-## 三步开始
+## 三步开始（推荐：桥自动启动远端 DSH）
 
-### 1. 远程电脑：启动 DSH，复制启动链接
+### 1. 远程电脑：只需装好 DSH、开 SSH
 
 远程电脑需要：
-- 已安装并可运行 DSH；
+- 已安装 DSH（`npm i -g @deepseek-ai/dsh`，或桌面版自带的 CLI）；
 - 已开启 SSH Server（Windows「可选功能 → OpenSSH 服务器」，或 Linux `sshd`）；
 - 防火墙允许 SSH 端口（默认 22）。
 
-启动 DSH 后，复制它的启动 URL（形如 `http://127.0.0.1:10039/?token=...`）。这个 token 用于桥登录远程 DSH，不会写入磁盘。
+不需要提前启动 DSH，也不需要手动复制 token。
 
-### 2. 本机桥：一条命令连过去
+### 2. 本机桥：一条命令
 
 把 `<...>` 换成实际值：
 
@@ -26,15 +26,16 @@
 .\PicoAgentBridge.exe --mode live --sources dsh --host 0.0.0.0 --port 8765 `
   --ssh <用户名>@<远程IP> `
   --ssh-key <私钥路径> `
-  --dsh-token "<远程 DSH 启动 URL>"
+  --ssh-start
 ```
 
-- 密码登录：省略 `--ssh-key`，先设置环境变量再启动（避免密码进命令历史）：
+- `--ssh-start` 会在远端执行 `dsh web --no-open`，并自动读取启动 token；
+- dsh 不在远端 PATH 时，用完整路径：
   ```powershell
-  $env:PICO_SSH_PASSWORD = "你的密码"
-  .\PicoAgentBridge.exe ... --ssh <用户名>@<远程IP> --dsh-token "<启动 URL>"
+  --ssh-command "/home/me/.local/bin/dsh web --no-open"
   ```
-- 首次连接桥会打印远端 SSH 主机指纹，核对无误后下次可加：
+- 密码登录：省略 `--ssh-key`，先设置 `PICO_SSH_PASSWORD` 环境变量；
+- 首次连接桥会打印远端 SSH 主机指纹，核对后下次可加：
   ```powershell
   --ssh-fingerprint SHA256:xxxxxxxx
   ```
@@ -45,6 +46,7 @@
 ```text
 SSH       : me@192.168.1.20:22 -> 127.0.0.1:10039 (tunnel 127.0.0.1:xxxxx)
 SSH host  : SHA256:...
+SSH start : managed
 pair code : 1234
 ```
 
@@ -53,6 +55,16 @@ pair code : 1234
 头显 App →「连接我的电脑」→ 自动发现 → 输入桥窗口的 4 位配对码。
 **远程/本机模式对头显没有区别**；看板会显示远程 DSH 的会话。
 
+### 只连接已运行的 DSH（不托管）
+
+远端已经自己启动了 DSH 时，去掉 `--ssh-start`，改为传启动 URL：
+
+```powershell
+.\PicoAgentBridge.exe ... --ssh me@192.168.1.20 --ssh-key <key> --dsh-token "<远端启动 URL>"
+```
+
+启动 URL 形如 `http://127.0.0.1:10039/?token=...`；token 只存在桥内存，不落盘。
+
 ## 常见问题
 
 | 现象 | 处理 |
@@ -60,14 +72,16 @@ pair code : 1234
 | `SSH authentication required` | 需要 `--ssh-key` 或 `PICO_SSH_PASSWORD` |
 | `SSH connection failed` | 检查主机 IP/端口、SSH 是否启动、防火墙；可先用 `ssh user@host` 验证 |
 | `Host denied (verification failed)` | 核对 `--ssh-fingerprint`；第一次可先不传，按桥打印的指纹核对 |
-| `remote DSH requires --dsh-token` | 远程 DSH 的启动 URL 里的 token 必须显式传给 `--dsh-token` |
-| 401 / token invalid | 远程 DSH 已重启，重新复制新的启动 URL |
+| `remote DSH requires --dsh-token` | 改用 `--ssh-start`，或把远端 DSH 启动 URL 传给 `--dsh-token` |
+| `remote DSH did not print a launch URL` | 远端命令没找到 dsh：用 `--ssh-command "<完整路径>/dsh web --no-open"`，或改成只连接模式 |
+| 401 / token invalid | 远端 DSH 重启过；托管模式请重启桥重新获取 token |
 | 头显连不上桥 | 头显与**本机桥**需同一 Wi-Fi；远程 DSH 的网络不影响头显 |
 | SSH 断开 | 桥会自动重连（1s/2s/4s…最多 15s）；看板通常无需重启，恢复后自动继续 |
 
 ## 限制
 
-- 远程 DSH 必须**已经运行**；暂不代启/托管（后续可加）。
+- 托管模式会通过 SSH 启动远端 DSH；SSH 断开后远端 DSH 可能被终止，桥会重连隧道但**不会自动重启远端 DSH**（重启桥即可重新托管启动）。
+- 只有 `--ssh-start` / `--ssh-command` 会自动启动；传了 `--dsh-token` 时按“只连接”处理。
 - 远程桥只支持 DSH 会话；Claude Code/Codex 仍是本机文件源。
 - 这是实验功能；正式比赛仍建议本机 DSH + 局域网配对。
 - 头显到桥仍是明文 `ws://`，只应运行在可信局域网。

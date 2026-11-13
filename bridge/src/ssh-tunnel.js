@@ -37,6 +37,30 @@ function normalizeFingerprint(value) {
   return String(value ?? '').trim().replace(/^SHA256:/i, '').replace(/=+$/, '');
 }
 
+function stripAnsi(text) {
+  return String(text ?? '').replace(/\x1b\[[0-9;?]*[ -/]*[@-~]/g, '');
+}
+
+/**
+ * Pull the DSH launch URL (the one containing a token query parameter) out of
+ * the remote command output without logging the token.
+ * @param {string} text
+ * @returns {{url:string, token:string}|null}
+ */
+export function extractDshLaunchUrl(text) {
+  const clean = stripAnsi(text);
+  for (const match of clean.matchAll(/https?:\/\/[^\s"'<>`]+/g)) {
+    try {
+      const url = new URL(match[0]);
+      const token = url.searchParams.get('token');
+      if (token) return { url: url.toString(), token };
+    } catch {
+      // ignore malformed URL fragments
+    }
+  }
+  return null;
+}
+
 /**
  * Open a local TCP listener whose connections are forwarded to `remoteHost:remotePort`
  * through an SSH connection. The tunnel reconnects in the background; the local port
@@ -50,9 +74,11 @@ function normalizeFingerprint(value) {
  *   remoteHost?:string, remotePort?:number,
  *   readyTimeoutMs?:number,
  *   reconnect?:boolean,
+ *   startCommand?:string,
+ *   startTimeoutMs?:number,
  *   log?:(line:string)=>void,
  * }} options
- * @returns {Promise<{port:number, fingerprint:string|null, localHost:string, connected:boolean, close:()=>Promise<void>}>}
+ * @returns {Promise<{port:number, fingerprint:string|null, localHost:string, connected:boolean, token:string|null, launchUrl:string|null, close:()=>Promise<void>}>}
  */
 export async function openSshTunnel(options) {
   const log = typeof options.log === 'function' ? options.log : () => {};
@@ -117,6 +143,10 @@ export async function openSshTunnel(options) {
   let established = false;
   let reconnectAttempt = 0;
   let reconnectTimer = null;
+  let managedStream = null;
+  let managedStarted = false;
+  let managedToken = null;
+  let managedUrl = null;
   /** @type {Set<net.Socket>} */
   const activeSockets = new Set();
   /** @type {Array<{socket:net.Socket, timer:NodeJS.Timeout}>} */
@@ -219,6 +249,89 @@ export async function openSshTunnel(options) {
   };
 
   /**
+   * Run the optional remote start command and capture the DSH launch URL/token
+   * from its output. The command is kept running over the same SSH connection.
+   * @param {Client} sshClient
+   * @returns {Promise<{url:string, token:string}>}
+   */
+  const startManagedDsh = (sshClient) => {
+    const command = String(options.startCommand ?? '').trim();
+    if (!command) return Promise.reject(new SshTunnelError('remote start command is empty', 'ssh-start-empty'));
+    const timeoutMs = Math.max(5_000, Number(options.startTimeoutMs ?? 30_000));
+    log(`[ssh] starting remote DSH: ${command}`);
+    return new Promise((resolve, reject) => {
+      let settled = false;
+      let output = '';
+      let stream = null;
+      let timer = null;
+      const cleanup = () => {
+        if (timer) clearTimeout(timer);
+        timer = null;
+      };
+      const fail = (message, code) => {
+        if (settled) return;
+        settled = true;
+        cleanup();
+        try {
+          stream?.signal?.('INT');
+          stream?.close?.();
+        } catch {
+          // ignore
+        }
+        reject(new SshTunnelError(message, code));
+      };
+      const inspect = () => {
+        if (settled) return;
+        const launch = extractDshLaunchUrl(output);
+        if (!launch) return;
+        settled = true;
+        cleanup();
+        managedToken = launch.token;
+        managedUrl = launch.url;
+        log('[ssh] remote DSH started; launch token acquired');
+        resolve(launch);
+      };
+      timer = setTimeout(() => {
+        fail(
+          `remote DSH did not print a launch URL within ${Math.round(timeoutMs / 1000)}s; use --ssh-command with the full dsh path or start DSH manually`,
+          'ssh-start-timeout',
+        );
+      }, timeoutMs);
+      if (typeof timer.unref === 'function') timer.unref();
+      sshClient.exec(command, { pty: false }, (error, channel) => {
+        if (error) {
+          fail(`cannot run remote start command: ${error.message}`, 'ssh-start-failed');
+          return;
+        }
+        stream = channel;
+        managedStream = channel;
+        channel.on('data', (chunk) => {
+          output += String(chunk);
+          if (output.length > 128 * 1024) output = output.slice(-128 * 1024);
+          inspect();
+        });
+        channel.stderr.on('data', (chunk) => {
+          output += String(chunk);
+          if (output.length > 128 * 1024) output = output.slice(-128 * 1024);
+          inspect();
+        });
+        channel.on('error', (streamError) => {
+          fail(`remote DSH command failed: ${streamError.message}`, 'ssh-start-failed');
+        });
+        channel.on('close', () => {
+          managedStream = null;
+          if (!settled) {
+            fail(
+              'remote DSH start command exited before printing a launch URL; check the remote command',
+              'ssh-start-exited',
+            );
+          }
+        });
+      });
+    });
+  };
+
+  /**
    * @param {boolean} isReconnect
    * @returns {Promise<void>}
    */
@@ -231,26 +344,51 @@ export async function openSshTunnel(options) {
       const fail = (error) => {
         if (settled) return;
         settled = true;
-        reject(new SshTunnelError(`SSH connection failed: ${error.message}`, 'ssh-connect-failed'));
+        reject(
+          error instanceof SshTunnelError
+            ? error
+            : new SshTunnelError(`SSH connection failed: ${error.message}`, 'ssh-connect-failed'),
+        );
       };
       next.once('ready', () => {
-        if (closed) {
-          next.end();
-          reject(new SshTunnelError('SSH tunnel closed during connect', 'ssh-closed'));
-          return;
-        }
-        settled = true;
-        clientReady = true;
-        established = true;
-        reconnectAttempt = 0;
-        log(isReconnect
-          ? '[ssh] reconnected'
-          : `[ssh] tunnel ready: 127.0.0.1:${localPort} -> ${username}@${host}:${port} -> ${remoteHost}:${remotePort}`);
-        if (observedFingerprint) {
-          log(`[ssh] host key ${observedFingerprint}${expectedFingerprint ? ' (verified)' : ' (not pinned; verify on first use)'}`);
-        }
-        flushPending();
-        resolve();
+        void (async () => {
+          if (closed) {
+            next.end();
+            reject(new SshTunnelError('SSH tunnel closed during connect', 'ssh-closed'));
+            return;
+          }
+          try {
+            if (options.startCommand && !managedStarted) {
+              await startManagedDsh(next);
+              managedStarted = true;
+            }
+          } catch (error) {
+            fail(error);
+            try {
+              next.end();
+            } catch {
+              // ignore
+            }
+            return;
+          }
+          if (closed) {
+            next.end();
+            reject(new SshTunnelError('SSH tunnel closed during connect', 'ssh-closed'));
+            return;
+          }
+          settled = true;
+          clientReady = true;
+          established = true;
+          reconnectAttempt = 0;
+          log(isReconnect
+            ? '[ssh] reconnected'
+            : `[ssh] tunnel ready: 127.0.0.1:${localPort} -> ${username}@${host}:${port} -> ${remoteHost}:${remotePort}`);
+          if (observedFingerprint) {
+            log(`[ssh] host key ${observedFingerprint}${expectedFingerprint ? ' (verified)' : ' (not pinned; verify on first use)'}`);
+          }
+          flushPending();
+          resolve();
+        })();
       });
       next.once('error', (error) => {
         if (!settled) {
@@ -305,6 +443,13 @@ export async function openSshTunnel(options) {
     reconnectTimer = null;
     destroyActive();
     clearPending();
+    try {
+      managedStream?.signal?.('INT');
+      managedStream?.close?.();
+    } catch {
+      // ignore
+    }
+    managedStream = null;
     await new Promise((resolve) => server.close(resolve));
     client?.end();
   };
@@ -317,6 +462,15 @@ export async function openSshTunnel(options) {
     },
     get fingerprint() {
       return observedFingerprint;
+    },
+    get token() {
+      return managedToken;
+    },
+    get launchUrl() {
+      return managedUrl;
+    },
+    get managed() {
+      return managedStarted;
     },
     close,
   };
