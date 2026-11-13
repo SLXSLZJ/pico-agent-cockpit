@@ -1,10 +1,11 @@
 /**
- * SSH local port forwarding for remote DSH hosts.
+ * SSH local port forwarding for remote DSH hosts, with reconnect.
  *
- * The bridge itself remains a normal local WebSocket/HTTP server for the
- * headset; only the DSH side is reached through an SSH tunnel:
+ *   bridge -> 127.0.0.1:<stable local port> -> ssh -> remote 127.0.0.1:<dshPort>
  *
- *   bridge -> 127.0.0.1:<ephemeral> -> ssh -> remote 127.0.0.1:<dshPort>
+ * The local listener stays open while the SSH connection is re-established, so
+ * the existing DSH client/auth cookie remains valid (same local authority).
+ * New local sockets are queued briefly while SSH is down and then forwarded.
  *
  * Credentials never leave this process; only a SHA-256 host-key fingerprint is
  * logged (when available) so the user can verify the remote host.
@@ -38,7 +39,8 @@ function normalizeFingerprint(value) {
 
 /**
  * Open a local TCP listener whose connections are forwarded to `remoteHost:remotePort`
- * through an SSH connection.
+ * through an SSH connection. The tunnel reconnects in the background; the local port
+ * and the returned handle stay the same.
  *
  * @param {{
  *   host:string, port?:number, username:string,
@@ -47,9 +49,10 @@ function normalizeFingerprint(value) {
  *   hostFingerprint?:string,
  *   remoteHost?:string, remotePort?:number,
  *   readyTimeoutMs?:number,
+ *   reconnect?:boolean,
  *   log?:(line:string)=>void,
  * }} options
- * @returns {Promise<{port:number, fingerprint:string|null, localHost:string, close:()=>Promise<void>}>}
+ * @returns {Promise<{port:number, fingerprint:string|null, localHost:string, connected:boolean, close:()=>Promise<void>}>}
  */
 export async function openSshTunnel(options) {
   const log = typeof options.log === 'function' ? options.log : () => {};
@@ -58,6 +61,7 @@ export async function openSshTunnel(options) {
   const port = Number(options.port ?? 22);
   const remoteHost = String(options.remoteHost ?? '127.0.0.1');
   const remotePort = Number(options.remotePort ?? 10039);
+  const reconnectEnabled = options.reconnect !== false;
   if (!host) throw new SshTunnelError('SSH host is required (--ssh user@host)', 'ssh-host-missing');
   if (!username) throw new SshTunnelError('SSH username is required (--ssh user@host)', 'ssh-user-missing');
   if (!Number.isInteger(port) || port < 1 || port > 65535) {
@@ -91,7 +95,7 @@ export async function openSshTunnel(options) {
   if (options.password) connectConfig.password = String(options.password);
   if (!connectConfig.privateKey && !connectConfig.password) {
     throw new SshTunnelError(
-      'SSH authentication required: pass --ssh-key <path> or --ssh-password <password> (or SSH agent)',
+      'SSH authentication required: pass --ssh-key <path> or --ssh-password <password>',
       'ssh-auth-missing',
     );
   }
@@ -104,104 +108,216 @@ export async function openSshTunnel(options) {
     return normalizeFingerprint(observedFingerprint) === expectedFingerprint;
   };
 
-  const client = new Client();
-  const sockets = new Set();
-  let closed = false;
+  /** @type {net.Server|null} */
   let server = null;
+  let localPort = 0;
+  let client = null;
+  let clientReady = false;
+  let closed = false;
+  let established = false;
+  let reconnectAttempt = 0;
+  let reconnectTimer = null;
+  /** @type {Set<net.Socket>} */
+  const activeSockets = new Set();
+  /** @type {Array<{socket:net.Socket, timer:NodeJS.Timeout}>} */
+  const pendingSockets = [];
 
-  const destroySockets = () => {
-    for (const socket of sockets) socket.destroy();
-    sockets.clear();
+  const destroySocket = (socket) => {
+    try {
+      socket.destroy();
+    } catch {
+      // ignore
+    }
   };
 
-  const clientReady = new Promise((resolve, reject) => {
+  const clearPending = () => {
+    for (const entry of pendingSockets.splice(0)) {
+      clearTimeout(entry.timer);
+      destroySocket(entry.socket);
+    }
+  };
+
+  const destroyActive = () => {
+    for (const socket of activeSockets) destroySocket(socket);
+    activeSockets.clear();
+  };
+
+  const flushPending = () => {
+    if (!clientReady || !client) return;
+    for (const entry of pendingSockets.splice(0)) {
+      clearTimeout(entry.timer);
+      forward(entry.socket);
+    }
+  };
+
+  /**
+   * @param {net.Socket} socket
+   */
+  const forward = (socket) => {
+    if (closed || !clientReady || !client) {
+      destroySocket(socket);
+      return;
+    }
+    activeSockets.add(socket);
+    socket.once('close', () => activeSockets.delete(socket));
+    socket.on('error', () => {});
+    client.forwardOut(
+      socket.remoteAddress ?? '127.0.0.1',
+      socket.remotePort ?? 0,
+      remoteHost,
+      remotePort,
+      (error, stream) => {
+        if (error) {
+          log(`[ssh] forward failed: ${error.message}`);
+          destroySocket(socket);
+          return;
+        }
+        stream.on('error', () => {});
+        socket.pipe(stream).pipe(socket);
+      },
+    );
+  };
+
+  const onIncoming = (socket) => {
+    if (closed) {
+      destroySocket(socket);
+      return;
+    }
+    if (clientReady) {
+      forward(socket);
+      return;
+    }
+    if (pendingSockets.length >= 64) {
+      const oldest = pendingSockets.shift();
+      if (oldest) {
+        clearTimeout(oldest.timer);
+        destroySocket(oldest.socket);
+      }
+    }
+    const timer = setTimeout(() => {
+      const index = pendingSockets.findIndex((entry) => entry.socket === socket);
+      if (index >= 0) pendingSockets.splice(index, 1);
+      destroySocket(socket);
+    }, 10_000);
+    if (typeof timer.unref === 'function') timer.unref();
+    pendingSockets.push({ socket, timer });
+  };
+
+  const scheduleReconnect = () => {
+    if (closed || !reconnectEnabled || reconnectTimer) return;
+    const delay = Math.min(15_000, 1_000 * 2 ** Math.min(reconnectAttempt, 4));
+    reconnectAttempt += 1;
+    log(`[ssh] reconnect in ${delay}ms (attempt ${reconnectAttempt})`);
+    reconnectTimer = setTimeout(() => {
+      reconnectTimer = null;
+      void connectOnce(true).catch((error) => {
+        log(`[ssh] reconnect failed: ${error?.message ?? error}`);
+        scheduleReconnect();
+      });
+    }, delay);
+    if (typeof reconnectTimer.unref === 'function') reconnectTimer.unref();
+  };
+
+  /**
+   * @param {boolean} isReconnect
+   * @returns {Promise<void>}
+   */
+  const connectOnce = async (isReconnect) => {
+    if (closed) return;
+    const next = new Client();
+    client = next;
     let settled = false;
-    const fail = (error) => {
-      if (settled) return;
-      settled = true;
-      reject(error);
-    };
-    client.once('ready', () => {
-      if (settled) return;
-      settled = true;
-      resolve();
-    });
-    client.once('error', (error) => {
-      if (!settled) {
-        fail(new SshTunnelError(`SSH connection failed: ${error.message}`, 'ssh-connect-failed'));
-        return;
-      }
-      // After ready, a later error is logged and the tunnel is closed.
-      log(`[ssh] connection error: ${error.message}`);
-    });
-    client.once('close', () => {
-      if (!settled) {
-        fail(new SshTunnelError('SSH connection closed before authentication completed', 'ssh-closed'));
-      } else if (!closed) {
-        log('[ssh] connection closed');
-      }
-    });
-    client.connect(connectConfig);
-  });
-
-  try {
-    await clientReady;
-  } catch (error) {
-    client.end();
-    throw error;
-  }
-
-  try {
-    server = net.createServer((socket) => {
-      sockets.add(socket);
-      socket.on('close', () => sockets.delete(socket));
-      socket.on('error', () => {});
-      client.forwardOut(
-        socket.remoteAddress ?? '127.0.0.1',
-        socket.remotePort ?? 0,
-        remoteHost,
-        remotePort,
-        (error, stream) => {
-          if (error) {
-            log(`[ssh] forward failed: ${error.message}`);
-            socket.destroy();
-            return;
-          }
-          stream.on('error', () => {});
-          socket.pipe(stream).pipe(socket);
-        },
-      );
-    });
     await new Promise((resolve, reject) => {
-      server.once('error', reject);
-      server.listen(0, '127.0.0.1', resolve);
+      const fail = (error) => {
+        if (settled) return;
+        settled = true;
+        reject(new SshTunnelError(`SSH connection failed: ${error.message}`, 'ssh-connect-failed'));
+      };
+      next.once('ready', () => {
+        if (closed) {
+          next.end();
+          reject(new SshTunnelError('SSH tunnel closed during connect', 'ssh-closed'));
+          return;
+        }
+        settled = true;
+        clientReady = true;
+        established = true;
+        reconnectAttempt = 0;
+        log(isReconnect
+          ? '[ssh] reconnected'
+          : `[ssh] tunnel ready: 127.0.0.1:${localPort} -> ${username}@${host}:${port} -> ${remoteHost}:${remotePort}`);
+        if (observedFingerprint) {
+          log(`[ssh] host key ${observedFingerprint}${expectedFingerprint ? ' (verified)' : ' (not pinned; verify on first use)'}`);
+        }
+        flushPending();
+        resolve();
+      });
+      next.once('error', (error) => {
+        if (!settled) {
+          fail(error);
+        } else {
+          log(`[ssh] connection error: ${error.message}`);
+        }
+      });
+      next.once('close', () => {
+        if (client !== next) return;
+        client = null;
+        clientReady = false;
+        destroyActive();
+        if (closed) return;
+        if (!settled) {
+          fail(new SshTunnelError('SSH connection closed before authentication completed', 'ssh-closed'));
+          return;
+        }
+        if (!established) return;
+        log('[ssh] connection closed; will reconnect');
+        scheduleReconnect();
+      });
+      next.connect(connectConfig);
     });
-  } catch (error) {
-    await new Promise((resolve) => server?.close(resolve) ?? resolve());
-    client.end();
-    throw new SshTunnelError(`cannot open local tunnel socket: ${error.message}`, 'ssh-listen-failed');
-  }
+  };
 
+  server = net.createServer(onIncoming);
+  await new Promise((resolve, reject) => {
+    server.once('error', reject);
+    server.listen(0, '127.0.0.1', resolve);
+  });
   const address = server.address();
-  const localPort = typeof address === 'object' && address ? address.port : 0;
+  localPort = typeof address === 'object' && address ? address.port : 0;
   if (!localPort) {
     server.close();
-    client.end();
     throw new SshTunnelError('local tunnel socket has no port', 'ssh-listen-failed');
+  }
+
+  try {
+    await connectOnce(false);
+  } catch (error) {
+    closed = true;
+    await new Promise((resolve) => server.close(resolve));
+    client?.end();
+    throw error;
   }
 
   const close = async () => {
     if (closed) return;
     closed = true;
-    destroySockets();
-    await new Promise((resolve) => server?.close(resolve) ?? resolve());
-    client.end();
+    if (reconnectTimer) clearTimeout(reconnectTimer);
+    reconnectTimer = null;
+    destroyActive();
+    clearPending();
+    await new Promise((resolve) => server.close(resolve));
+    client?.end();
   };
 
-  log(`[ssh] tunnel ready: 127.0.0.1:${localPort} -> ${username}@${host}:${port} -> ${remoteHost}:${remotePort}`);
-  if (observedFingerprint) {
-    log(`[ssh] host key ${observedFingerprint}${expectedFingerprint ? ' (verified)' : ' (not pinned; verify it on first use)'}`);
-  }
-
-  return { port: localPort, localHost: '127.0.0.1', fingerprint: observedFingerprint, close };
+  return {
+    port: localPort,
+    localHost: '127.0.0.1',
+    get connected() {
+      return clientReady;
+    },
+    get fingerprint() {
+      return observedFingerprint;
+    },
+    close,
+  };
 }
