@@ -25,6 +25,7 @@ import { MockEngine } from './mock.js';
 import { DEFAULT_DISCOVERY_PORT, DiscoveryResponder, PairingManager } from './pairing.js';
 import { runSelfTest } from './selftest.js';
 import { BridgeServer, SERVER_NAME, SERVER_VERSION, PROTOCOL_VERSION } from './server.js';
+import { openSshTunnel, SshTunnelError } from './ssh-tunnel.js';
 
 const LIVE_POLL_MS = 10_000;
 const ACCOUNT_POLL_MS = 60_000;
@@ -153,6 +154,8 @@ class LiveEngine {
     this._sourceScanning = false;
     this._sourceScanQueued = false;
     this._dshError = null;
+    this._sshTunnel = null;
+    this.sshInfo = null;
     if (this.sources.includes('claude')) {
       this._fileSources.set('claude', {
         adapter: new ClaudeAdapter({ home: options.claudeHome, log }),
@@ -180,6 +183,32 @@ class LiveEngine {
   async start() {
     if (this.sources.includes('dsh')) {
       try {
+        if (this.options.ssh) {
+          const ssh = this.options.ssh;
+          this._sshTunnel = await openSshTunnel({
+            host: ssh.host,
+            port: ssh.port,
+            username: ssh.user,
+            password: ssh.password,
+            privateKeyPath: ssh.keyPath,
+            passphrase: ssh.passphrase,
+            hostFingerprint: ssh.fingerprint,
+            remoteHost: ssh.remoteHost,
+            remotePort: ssh.remotePort,
+            log,
+          });
+          this.options.dshUrl = `http://127.0.0.1:${this._sshTunnel.port}`;
+          this.sshInfo = {
+            host: ssh.host,
+            port: ssh.port,
+            user: ssh.user,
+            remoteHost: ssh.remoteHost,
+            remotePort: ssh.remotePort,
+            localPort: this._sshTunnel.port,
+            fingerprint: this._sshTunnel.fingerprint,
+          };
+          log(`[ssh] DSH via ${ssh.user}@${ssh.host}:${ssh.port} -> ${ssh.remoteHost}:${ssh.remotePort}`);
+        }
         await this._startDsh();
       } catch (error) {
         this._dshError = clampText(error?.message ?? error?.code ?? 'DSH unavailable', 200);
@@ -243,6 +272,10 @@ class LiveEngine {
     this.events?.stop();
     this.events = null;
     this.registry.dispose();
+    if (this._sshTunnel) {
+      await this._sshTunnel.close().catch(() => {});
+      this._sshTunnel = null;
+    }
   }
 
   /** @returns {string[]} */
@@ -364,6 +397,7 @@ class LiveEngine {
       connected: this.connected === true,
       uptime: Math.floor((Date.now() - this.startedAt) / 1000),
       sources,
+      ssh: this.sshInfo,
       degraded,
       compat,
       events: eventStatus
@@ -1322,6 +1356,24 @@ function camel(key) {
   return key.replace(/-([a-z0-9])/g, (_, char) => char.toUpperCase());
 }
 
+/** Parse "user@host[:port]" for --ssh. @returns {{user:string,host:string,port:number}|null} */
+function parseSshTarget(value) {
+  if (typeof value !== 'string') return null;
+  const raw = value.trim();
+  const at = raw.lastIndexOf('@');
+  if (at <= 0) return null;
+  const user = raw.slice(0, at).trim();
+  let rest = raw.slice(at + 1).trim();
+  let port = 22;
+  const match = rest.match(/^(.*):(\d+)$/);
+  if (match) {
+    rest = match[1];
+    port = Number(match[2]);
+  }
+  if (!user || !rest || !Number.isInteger(port) || port < 1 || port > 65535) return null;
+  return { user, host: rest, port };
+}
+
 const HELP = `PICO Spatial Bridge ${SERVER_VERSION} — PC daemon for the headset agent cockpit.
 
 Usage:
@@ -1336,6 +1388,12 @@ Options:
   --dsh-url <url>           DSH Web base URL (default http://127.0.0.1:10039)
   --dsh-token <token|url>   DSH launch token or launch URL; exchanged for the owner cookie first
   --launch-token <token>    alias of --dsh-token
+  --ssh <user@host[:port]>  reach a remote DSH through an SSH local tunnel (requires --dsh-token)
+  --ssh-key <path>          SSH private key file (or use --ssh-password / PICO_SSH_PASSWORD)
+  --ssh-password <password> SSH password (prefer the PICO_SSH_PASSWORD environment variable)
+  --ssh-passphrase <text>   private-key passphrase, if any
+  --ssh-fingerprint <SHA256:...> expected remote host-key fingerprint (recommended on first use)
+  --ssh-remote-port <port>  remote DSH port behind SSH (default 10039)
   --credentials <path>      DSH credentials YAML (default ~/.dsh/.credentials.yaml)
   --claude-home <dir>       Claude Code home (default ~/.claude)
   --codex-home <dir>        Codex home (default ~/.codex)
@@ -1389,6 +1447,40 @@ async function main() {
   }
   if (mode === 'demo' && (args.dshToken || args.launchToken)) log('[demo] --dsh-token ignored in demo mode');
   if (mode === 'demo' && args.sources !== undefined) log('[demo] --sources ignored in demo mode');
+  const sshTarget = args.ssh === undefined ? null : parseSshTarget(args.ssh);
+  if (args.ssh !== undefined && !sshTarget) {
+    log('invalid --ssh (expected user@host[:port]); example: --ssh me@192.168.1.20');
+    process.exitCode = 2;
+    return;
+  }
+  if (sshTarget && mode !== 'live') {
+    log('[ssh] --ssh is only used in live mode; ignoring it');
+  }
+  const ssh = sshTarget && mode === 'live'
+    ? {
+        ...sshTarget,
+        password: typeof args.sshPassword === 'string' ? args.sshPassword : process.env.PICO_SSH_PASSWORD,
+        keyPath: typeof args.sshKey === 'string' ? args.sshKey : undefined,
+        passphrase: typeof args.sshPassphrase === 'string' ? args.sshPassphrase : undefined,
+        fingerprint: typeof args.sshFingerprint === 'string' ? args.sshFingerprint : undefined,
+        remoteHost: '127.0.0.1',
+        remotePort: numberArg(args.sshRemotePort, 10039),
+      }
+    : null;
+  const dshToken = typeof (args.dshToken ?? args.launchToken) === 'string'
+    ? (args.dshToken ?? args.launchToken)
+    : undefined;
+  if (ssh && !dshToken) {
+    log('[ssh] remote DSH requires --dsh-token "<launch-url-or-token from the remote DSH>"');
+    log('[ssh] on the remote PC: start DSH, copy its launch URL (contains ?token=...), then rerun this command');
+    process.exitCode = 2;
+    return;
+  }
+  if (ssh && !ssh.password && !ssh.keyPath) {
+    log('[ssh] authentication required: pass --ssh-key <path>, --ssh-password <password>, or set PICO_SSH_PASSWORD');
+    process.exitCode = 2;
+    return;
+  }
   const options = {
     host,
     port,
@@ -1406,19 +1498,44 @@ async function main() {
     mergeMs: Math.max(10, numberArg(args.mergeMs, MERGE_MS)),
     stepMs: Math.max(500, numberArg(args.stepMs, DEMO_STEP_MS)),
     dshUrl: String(args.dshUrl ?? 'http://127.0.0.1:10039'),
-    dshToken: typeof (args.dshToken ?? args.launchToken) === 'string' ? (args.dshToken ?? args.launchToken) : undefined,
+    dshToken,
+    ssh,
     credentialsPath: typeof args.credentials === 'string' ? args.credentials : defaultCredentialsPath(),
     defaultCwd: String(args.defaultCwd ?? path.join(os.tmpdir(), 'agent-cockpit-test')),
     agentPreset: String(args.agentPreset ?? DEFAULT_PRESET),
   };
 
   if (args.selfTest) {
-    const result = await runSelfTest({
-      dshUrl: options.dshUrl,
-      dshToken: options.dshToken,
-      credentialsPath: options.credentialsPath,
-    });
-    process.exitCode = result.exitCode;
+    let tunnel = null;
+    let selfTestUrl = options.dshUrl;
+    try {
+      if (ssh) {
+        tunnel = await openSshTunnel({
+          host: ssh.host,
+          port: ssh.port,
+          username: ssh.user,
+          password: ssh.password,
+          privateKeyPath: ssh.keyPath,
+          passphrase: ssh.passphrase,
+          hostFingerprint: ssh.fingerprint,
+          remoteHost: ssh.remoteHost,
+          remotePort: ssh.remotePort,
+          log,
+        });
+        selfTestUrl = `http://127.0.0.1:${tunnel.port}`;
+      }
+      const result = await runSelfTest({
+        dshUrl: selfTestUrl,
+        dshToken: options.dshToken,
+        credentialsPath: options.credentialsPath,
+      });
+      process.exitCode = result.exitCode;
+    } catch (error) {
+      log(`[ssh] ${error?.message ?? error}`);
+      process.exitCode = 2;
+    } finally {
+      await tunnel?.close().catch(() => {});
+    }
     return;
   }
 
@@ -1444,12 +1561,17 @@ async function main() {
     try {
       await engine.start();
     } catch (error) {
-      if (error instanceof AuthError) {
+      if (error instanceof SshTunnelError) {
+        log(`[ssh] ${error.message}`);
+      } else if (error instanceof AuthError) {
         log(`[auth] ${error.message}`);
-        log('[auth] hint: start DSH with its web entry and pass --dsh-token "<launch url>", or run where ~/.dsh/.credentials.yaml exists');
+        log(options.ssh
+          ? '[auth] hint: pass the remote DSH launch URL/token as --dsh-token'
+          : '[auth] hint: start DSH with its web entry and pass --dsh-token "<launch url>", or run where ~/.dsh/.credentials.yaml exists');
       } else {
         log(`[live] startup failed: ${error?.message ?? error}`);
       }
+      await engine.stop().catch(() => {});
       process.exitCode = 1;
       return;
     }
@@ -1513,6 +1635,12 @@ async function main() {
           ? `  DSH       : ${normalizeDshUrl(options.dshUrl).baseUrl} — ${health.connected ? 'connected' : 'unavailable'}, version ${health.version}`
           : `  DSH       : disabled (--sources ${options.sources.join(',')})`
         : `  events    : n/a (demo has no DSH event stream)`,
+      health.ssh
+        ? `  SSH       : ${health.ssh.user}@${health.ssh.host}:${health.ssh.port} -> ${health.ssh.remoteHost}:${health.ssh.remotePort} (tunnel 127.0.0.1:${health.ssh.localPort})`
+        : null,
+      health.ssh
+        ? `  SSH host  : ${health.ssh.fingerprint ?? 'unverified (pin it with --ssh-fingerprint on first use)'}`
+        : null,
       mode === 'live' && dshEnabled && health.compat
         ? `  compat    : ${health.compat.status} (tested ${health.compat.testedVersions.join(', ')})`
         : null,

@@ -3,12 +3,14 @@ PICO Agent Bridge (Windows x64)
 
 一个免安装的 PC 端桥程序：把本机 DSH、Claude Code、Codex 的会话状态
 推送到 PICO 头显里的「Agent 驾驶舱」。
+也支持 SSH 远程 DSH：头显连本机桥，桥通过 SSH 连另一台电脑上的 DSH。
 
 系统要求
 --------
 - Windows 10/11 x64
 - 与头显连接同一个 Wi-Fi / 局域网（不要用访客网络）
 - 如果想看真实 DSH 会话：本机已安装并启动 DeepSeek Harness（默认 127.0.0.1:10039）
+- SSH 远程模式：远端电脑开启 SSH Server，且 DSH 已在运行
 
 快速开始（评委 / 真机）
 ----------------------
@@ -28,6 +30,19 @@ PICO Agent Bridge (Windows x64)
 没有 DSH 时
 -----------
 双击 StartBridge-demo.bat，桥会用内置演示数据；头显连接方式同上。
+
+连接另一台电脑（SSH，可选）
+--------------------------
+不需要头显与远端电脑在同一 Wi-Fi：头显仍连本机桥，桥通过 SSH 访问远端 DSH。
+
+1. 远端电脑启动 DSH，复制启动 URL（含 ?token=...）；
+2. 编辑 StartBridge-ssh.example.bat 里的 3 个变量（SSH 目标、私钥、启动 URL），
+   改名为 StartBridge-ssh.bat 后双击；
+   - 密码登录：先在 PowerShell 里设置 PICO_SSH_PASSWORD，并在 bat 里去掉 --ssh-key；
+3. 头显照常「连接我的电脑 → 自动发现 → 输入配对码」，看板显示远端 DSH 会话。
+
+首次连接会打印 SSH 主机指纹，核对后可在命令里加 --ssh-fingerprint 固定。
+完整说明：docs/ssh-remote.md（仓库内）。
 
 常见问题
 --------

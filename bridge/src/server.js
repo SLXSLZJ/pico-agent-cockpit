@@ -156,6 +156,7 @@ export class BridgeServer {
         },
         events,
         ...(sources ? { sources } : {}),
+        ssh: engineHealth.ssh ?? null,
         ...(engineHealth.compat ? { compat: engineHealth.compat } : {}),
         pairing: this.pairing?.getHealth?.() ?? null,
         degraded:

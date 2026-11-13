@@ -1,0 +1,80 @@
+# SSH 远程 DSH（实验功能）
+
+头显仍然连本机桥；桥再通过 SSH 隧道访问另一台电脑上的 DSH。
+适合「电脑/服务器不在同一 Wi-Fi，但开了 SSH」的场景。
+
+```
+头显 ──局域网──> 本机桥 ──SSH 隧道──> 远程电脑 127.0.0.1:10039 (DSH)
+```
+
+## 三步开始
+
+### 1. 远程电脑：启动 DSH，复制启动链接
+
+远程电脑需要：
+- 已安装并可运行 DSH；
+- 已开启 SSH Server（Windows「可选功能 → OpenSSH 服务器」，或 Linux `sshd`）；
+- 防火墙允许 SSH 端口（默认 22）。
+
+启动 DSH 后，复制它的启动 URL（形如 `http://127.0.0.1:10039/?token=...`）。这个 token 用于桥登录远程 DSH，不会写入磁盘。
+
+### 2. 本机桥：一条命令连过去
+
+把 `<...>` 换成实际值：
+
+```powershell
+.\PicoAgentBridge.exe --mode live --sources dsh --host 0.0.0.0 --port 8765 `
+  --ssh <用户名>@<远程IP> `
+  --ssh-key <私钥路径> `
+  --dsh-token "<远程 DSH 启动 URL>"
+```
+
+- 密码登录：省略 `--ssh-key`，先设置环境变量再启动（避免密码进命令历史）：
+  ```powershell
+  $env:PICO_SSH_PASSWORD = "你的密码"
+  .\PicoAgentBridge.exe ... --ssh <用户名>@<远程IP> --dsh-token "<启动 URL>"
+  ```
+- 首次连接桥会打印远端 SSH 主机指纹，核对无误后下次可加：
+  ```powershell
+  --ssh-fingerprint SHA256:xxxxxxxx
+  ```
+- 远程 DSH 端口不是 10039 时加 `--ssh-remote-port <端口>`。
+
+启动成功会看到：
+
+```text
+SSH       : me@192.168.1.20:22 -> 127.0.0.1:10039 (tunnel 127.0.0.1:xxxxx)
+SSH host  : SHA256:...
+pair code : 1234
+```
+
+### 3. 头显：和本地桥完全一样配对
+
+头显 App →「连接我的电脑」→ 自动发现 → 输入桥窗口的 4 位配对码。
+**远程/本机模式对头显没有区别**；看板会显示远程 DSH 的会话。
+
+## 常见问题
+
+| 现象 | 处理 |
+|---|---|
+| `SSH authentication required` | 需要 `--ssh-key` 或 `PICO_SSH_PASSWORD` |
+| `SSH connection failed` | 检查主机 IP/端口、SSH 是否启动、防火墙；可先用 `ssh user@host` 验证 |
+| `Host denied (verification failed)` | 核对 `--ssh-fingerprint`；第一次可先不传，按桥打印的指纹核对 |
+| `remote DSH requires --dsh-token` | 远程 DSH 的启动 URL 里的 token 必须显式传给 `--dsh-token` |
+| 401 / token invalid | 远程 DSH 已重启，重新复制新的启动 URL |
+| 头显连不上桥 | 头显与**本机桥**需同一 Wi-Fi；远程 DSH 的网络不影响头显 |
+| 隧道断开 | 远程电脑休眠/网络切换后需重启桥；桥暂不自动重连 SSH |
+
+## 限制
+
+- 远程 DSH 必须**已经运行**；暂不代启/托管（后续可加）。
+- 远程桥只支持 DSH 会话；Claude Code/Codex 仍是本机文件源。
+- 这是实验功能；正式比赛仍建议本机 DSH + 局域网配对。
+- 头显到桥仍是明文 `ws://`，只应运行在可信局域网。
+
+## 安全
+
+- SSH 密码优先放 `PICO_SSH_PASSWORD` 环境变量，不建议写在命令行；
+- 首次连接务必核对主机指纹；
+- 远程 DSH 的 launch token 只存在桥内存，不落盘、不打印；
+- 不要将桥的 8765/8766 端口暴露到公网。

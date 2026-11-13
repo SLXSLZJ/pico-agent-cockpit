@@ -46,6 +46,23 @@
 
 ---
 
+## 路径 C：SSH 远程 DSH（可选，实验）
+
+头显仍然连本机桥；本机桥再通过 SSH 连另一台电脑/服务器上的 DSH。适合「远端电脑不在同一 Wi-Fi，但开了 SSH」的场景。
+
+1. 远端电脑启动 DSH，复制启动 URL（含 `?token=...`）；
+2. 本机运行桥（把 `<...>` 换成实际值）：
+   ```powershell
+   .\PicoAgentBridge.exe --mode live --sources dsh --host 0.0.0.0 --port 8765 `
+     --ssh <用户名>@<远程IP> --ssh-key <私钥路径> --dsh-token "<远端启动 URL>"
+   ```
+   密码登录：先 `set PICO_SSH_PASSWORD=...`，再省略 `--ssh-key`。
+3. 头显照常「连接我的电脑 → 自动发现 → 输入 PIN」；看板显示远端 DSH 会话。
+
+首次连接会打印 SSH 主机指纹；核对后可加 `--ssh-fingerprint SHA256:...` 固定。完整说明见 [ssh-remote.md](ssh-remote.md)。
+
+---
+
 ## 已验证环境
 
 - PICO Emulator 6.1.0 / PICO OS 6；
