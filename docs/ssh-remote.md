@@ -78,6 +78,15 @@ pair code : 1234
 | 头显连不上桥 | 头显与**本机桥**需同一 Wi-Fi；远程 DSH 的网络不影响头显 |
 | SSH 断开 | 桥会自动重连（1s/2s/4s…最多 15s）；看板通常无需重启，恢复后自动继续 |
 
+## 已验证
+
+- 本地 SSH 服务 + 真实 DSH：SSH 隧道、主机指纹校验、错误指纹拒绝均通过；
+- 桥单文件 exe 托管启动：`[ssh] remote DSH started; launch token acquired` → `SSH start : managed`；
+- 通过隧道读到 **239 个真实 DSH 会话**，`/health.ssh.managed=true`；
+- 断线重连：杀掉 SSH 服务 → 桥自动重试 → SSH 恢复后隧道继续可用（本地端口不变）。
+
+**待真实双机验证**：Windows OpenSSH / Linux sshd、真实密钥/密码、跨网段防火墙；这些场景要在你第二台机器上跑一遍。
+
 ## 限制
 
 - 托管模式会通过 SSH 启动远端 DSH；SSH 断开后远端 DSH 可能被终止，桥会重连隧道但**不会自动重启远端 DSH**（重启桥即可重新托管启动）。
