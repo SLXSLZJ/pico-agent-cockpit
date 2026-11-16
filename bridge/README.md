@@ -13,6 +13,7 @@ Claude Code 仍为只读适配；Codex 增加**可写适配器（实验）**：�
 - 第一次发送时才启动 `codex app-server`，启动/加载会话可能需要几秒；后续复用进程。
 - 支持：给已有 `codex:` 会话发送指令、停止当前轮、批准/拒绝命令与文件修改审批；审批卡会出现在详情页。
 - 不支持：Codex 的 `request_user_input` 交互问题（目前自动空回答）、新建 Codex 会话、非本地 app-server。Claude Code 仍只读。
+- 同一 Codex 会话同时只能有一个写入者：若 Codex Desktop/TUI 正在写该会话，桥会提示“会话正被另一个 Codex 客户端占用”，请关闭对应窗口或换会话。
 
 - Node.js ESM，无 TS 构建；依赖 `ws`、`yaml`、`ssh2`；Node >= 20 即可运行（Codex `.zst` 解压依赖内置 zstd：Node >= 22.15/24，旧版会跳过压缩 rollout 并在 `/health` 记录）
 - 协议契约：[`docs/spatial-bridge-protocol.md`](../docs/spatial-bridge-protocol.md)

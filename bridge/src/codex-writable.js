@@ -401,6 +401,9 @@ export class CodexWritable {
       this.loadedThreads.add(threadId);
     } catch (error) {
       const message = String(error?.message ?? error);
+      if (/already has an active writer|thread-store conflict/i.test(message)) {
+        throw new Error('该 Codex 会话正被另一个 Codex 客户端占用；请先关闭对应窗口，或选择其他 Codex 会话');
+      }
       // A thread that is already loaded/active can still accept turn/start.
       if (/already|active|running/i.test(message)) {
         this.loadedThreads.add(threadId);
