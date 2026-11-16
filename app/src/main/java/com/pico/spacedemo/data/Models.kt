@@ -80,13 +80,37 @@ data class Usage(
     val inputTokens: Long = 0L,
     val outputTokens: Long = 0L,
     val cacheReadTokens: Long = 0L,
+    val cacheWriteTokens: Long = 0L,
+    val lastInputTokens: Long = 0L,
+    val lastOutputTokens: Long = 0L,
+    val lastCacheReadTokens: Long = 0L,
+    val lastCacheWriteTokens: Long = 0L,
     val contextUsed: Long = 0L,
     val contextWindow: Long = 0L,
     val cost: Double = 0.0,
+    val costCurrency: String = "CNY",
+    val costNote: String? = null,
+    val model: String? = null,
 ) {
     val contextRatio: Float
         get() = if (contextWindow <= 0L) 0f
         else (contextUsed.toFloat() / contextWindow.toFloat()).coerceIn(0f, 1f)
+
+    val totalTokens: Long
+        get() = inputTokens + outputTokens + cacheReadTokens + cacheWriteTokens
+
+    val lastTotalTokens: Long
+        get() = lastInputTokens + lastOutputTokens + lastCacheReadTokens + lastCacheWriteTokens
+
+    val hasLastTurn: Boolean
+        get() = lastTotalTokens > 0L
+
+    /** Prompt-side cache hit share; cache writes are not counted as hits. */
+    val cacheHitRate: Float
+        get() {
+            val prompt = inputTokens + cacheReadTokens
+            return if (prompt <= 0L) 0f else (cacheReadTokens.toFloat() / prompt.toFloat()).coerceIn(0f, 1f)
+        }
 }
 
 @Immutable

@@ -69,6 +69,7 @@ fun AgentDetailPage() {
             EmptyCard("请先从 Agent 看板选择一个会话")
         } else {
             AgentHeader(agent)
+            AgentUsageSummary(agent)
 
             if (agent.status.isUnavailable) {
                 SurfaceCard {
@@ -119,6 +120,24 @@ fun AgentDetailPage() {
             }
         }
     }
+}
+
+@Composable
+private fun AgentUsageSummary(agent: Agent) {
+    val usage = agent.usage ?: return
+    val cache = if (usage.inputTokens + usage.cacheReadTokens > 0L) {
+        "${(usage.cacheHitRate * 100).toInt()}%"
+    } else {
+        "—"
+    }
+    Text(
+        text = "用量 ${formatTokens(usage.totalTokens)} token · 缓存命中 $cache · " +
+            "成本 ${formatCost(usage.cost, usage.costCurrency)}" +
+            if (usage.cost > 0.0) "（估算）" else "",
+        color = PicoTheme.colorScheme.labelSecondary,
+        style = PicoTheme.typography.bodySmall,
+        modifier = Modifier.fillMaxWidth(),
+    )
 }
 
 @Composable
@@ -507,11 +526,39 @@ private fun AgentUsageCard(agent: Agent) {
                 style = PicoTheme.typography.bodySmall,
             )
         } else {
+            usage.model?.takeIf { it.isNotBlank() }?.let { model ->
+                InfoRow(label = "模型", value = model)
+            }
+            InfoRow(label = "总 token（累计）", value = formatTokens(usage.totalTokens))
             InfoRow(
-                label = "输入 / 输出 token",
+                label = "输入 / 输出 token（累计）",
                 value = "${formatTokens(usage.inputTokens)} / ${formatTokens(usage.outputTokens)}",
             )
-            InfoRow(label = "缓存读取", value = formatTokens(usage.cacheReadTokens))
+            InfoRow(
+                label = "缓存读 / 写",
+                value = "${formatTokens(usage.cacheReadTokens)} / ${formatTokens(usage.cacheWriteTokens)}",
+            )
+            InfoRow(
+                label = "缓存命中率",
+                value = if (usage.inputTokens + usage.cacheReadTokens > 0L) {
+                    "${(usage.cacheHitRate * 100).toInt()}%"
+                } else {
+                    "暂无数据"
+                },
+            )
+            if (usage.hasLastTurn) {
+                InfoRow(
+                    label = "最近一轮输入 / 输出",
+                    value = "${formatTokens(usage.lastInputTokens)} / ${formatTokens(usage.lastOutputTokens)}",
+                )
+                if (usage.lastCacheReadTokens + usage.lastCacheWriteTokens > 0L) {
+                    InfoRow(
+                        label = "最近一轮缓存读 / 写",
+                        value = "${formatTokens(usage.lastCacheReadTokens)} / " +
+                            formatTokens(usage.lastCacheWriteTokens),
+                    )
+                }
+            }
             InfoRow(
                 label = "上下文",
                 value = if (usage.contextWindow > 0L) {
@@ -521,7 +568,17 @@ private fun AgentUsageCard(agent: Agent) {
                     "暂无数据"
                 },
             )
-            InfoRow(label = "成本（会话累计估算）", value = formatCost(usage.cost))
+            InfoRow(
+                label = "成本（会话累计估算）",
+                value = formatCost(usage.cost, usage.costCurrency),
+            )
+            usage.costNote?.takeIf { it.isNotBlank() }?.let { note ->
+                Text(
+                    text = note,
+                    color = PicoTheme.colorScheme.labelSecondary,
+                    style = PicoTheme.typography.bodySmall,
+                )
+            }
         }
     }
 }

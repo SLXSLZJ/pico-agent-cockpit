@@ -72,7 +72,22 @@
   "lastOutput": { "text": "已修复 3 个用例…", "at": 1762840000000 },
   "lastUserInput": "请修复登录接口的空 token 处理，并补充回归测试。", // 最近一轮用户指令（来自 DSH turnOutline）
   "turnCount": 43, // 会话总轮次（DSH sessionStats.turns），对话轮次选择器用
-  "usage": { "inputTokens": 1234, "outputTokens": 567, "cacheReadTokens": 890, "contextUsed": 12345, "contextWindow": 128000, "cost": 0.12 },
+  "usage": {
+    "inputTokens": 1234,          // 未命中缓存的新输入
+    "outputTokens": 567,
+    "cacheReadTokens": 890,       // 命中缓存读取
+    "cacheWriteTokens": 0,        // Claude 缓存写入；DSH/Codex 通常为 0
+    "lastInputTokens": 120,       // 最近一次 API 调用/一轮的输入（有则显示）
+    "lastOutputTokens": 80,
+    "lastCacheReadTokens": 640,
+    "lastCacheWriteTokens": 0,
+    "contextUsed": 12345,
+    "contextWindow": 128000,
+    "cost": 0.12,
+    "costCurrency": "CNY",        // DSH 官方价为 CNY；Claude/Codex 公开价为 USD
+    "costNote": "按 DeepSeek 官方 token 价估算…", // 估算口径，UI 以“估算”展示
+    "model": "deepseek-flash"     // 会话实际模型；未知模型不做价格猜测
+  },
   "capabilities": { "send": true, "approve": true, "cancel": true, "upload": true },
   "updatedAt": 1762840000000
 }
@@ -87,6 +102,14 @@
   "updatedAt": 1762840000000
 }
 ```
+
+**用量口径**
+
+- DSH：token 来自会话 `tokenUsage` projections，是实际累计值；成本按会话实际模型和 DeepSeek 官方 CNY 单价估算。
+- Claude Code / Codex：token 来自本机 JSONL 日志（会话累计）；`last*` 取最近一次可识别的 API 调用/轮次，日志不提供时省略。
+- Claude / Codex 成本是公开单价（USD）估算，不是账单金额；未知模型只显示 token，不做价格猜测。
+- `cacheWriteTokens` 仅 Claude Code 有值；`cacheReadTokens` 表示命中缓存的输入读取。
+- UI 必须显示“估算/未计价”，不能把估算值伪装成官方账单。
 
 ## 4. 动作语义
 

@@ -216,4 +216,14 @@ object BridgeConfig {
         stored.edit()?.putBoolean("debug_open_detail", false)?.apply()
         return true
     }
+
+    /** 开发/验收辅助：`debug_open_detail_source=dsh|claude-code|codex` 指定自动打开的 Agent 来源。 */
+    @Synchronized
+    fun consumeDebugOpenDetailSource(): String? {
+        val stored = prefs ?: return null
+        val source = stored.getString("debug_open_detail_source", null)?.trim()
+        if (source.isNullOrEmpty()) return null
+        stored.edit()?.remove("debug_open_detail_source")?.apply()
+        return source
+    }
 }

@@ -12,7 +12,9 @@
  *  - `response_item:reasoning` summary/content text (fallback lastOutput)
  *  - `event_msg:task_started|task_complete`  turn boundary; task_complete.last_agent_message
  *  - `token_usage_record`      thread_token_usage (cumulative) preferred over per-turn usage
- *  - `token_usage_record` / `event_msg:token_count` are also just observations
+ *  - `token_usage_record` / `event_msg:token_count` also expose last_token_usage and
+ *    model_context_window when present; the adapter exposes the last call as last*
+ *  - cost is estimated from the model's public USD price table; unknown models are unpriced
  *
  * .zst rollouts are decompressed with Node's built-in zstd (Node >= 22.15/24). When zstd is not
  * available the compressed files are skipped and the reason is reported in /health.sources.codex,
@@ -23,6 +25,7 @@ import os from 'node:os';
 import path from 'node:path';
 import zlib from 'node:zlib';
 import { clampText, sortAgents } from './registry.js';
+import { applyQuote, priceCodexUsage } from './pricing.js';
 
 const TITLE_MAX = 80;
 const OUTPUT_MAX = 600;
@@ -166,6 +169,9 @@ function parseRollout(file, stat) {
   let lastStart = 0;
   let lastComplete = 0;
   let usage = null;
+  let lastUsage = null;
+  let model = null;
+  let modelContextWindow = 0;
   let lastTs = 0;
 
   for (const line of text.split(/\r?\n/)) {
@@ -179,10 +185,18 @@ function parseRollout(file, stat) {
     const at = typeof record?.timestamp === 'string' ? Date.parse(record.timestamp) : Number.NaN;
     if (Number.isFinite(at) && at > lastTs) lastTs = at;
     const payload = record?.payload && typeof record.payload === 'object' ? record.payload : {};
+    if (typeof payload.model === 'string' && payload.model.trim()) model = payload.model.trim();
+    if (Number.isFinite(payload.model_context_window) && payload.model_context_window > 0) {
+      modelContextWindow = Math.trunc(payload.model_context_window);
+    }
+    if (Number.isFinite(payload.info?.model_context_window) && payload.info.model_context_window > 0) {
+      modelContextWindow = Math.trunc(payload.info.model_context_window);
+    }
 
     if (record?.type === 'session_meta') {
       threadId = String(payload.id ?? payload.session_id ?? threadId ?? '');
       if (typeof payload.cwd === 'string' && payload.cwd.length > 0) cwd = payload.cwd;
+      if (typeof payload.model === 'string' && payload.model.trim()) model = payload.model.trim();
       continue;
     }
     if (record?.type === 'event_msg') {
@@ -196,6 +210,14 @@ function parseRollout(file, stat) {
         if (typeof message === 'string' && message.trim()) {
           const messageAt = Number.isFinite(at) ? at : toMillis(payload.completed_at) || lastTs;
           if (!lastAssistant || messageAt >= (lastAssistant.at || 0)) lastAssistant = { text: message.trim(), at: messageAt };
+        }
+      } else if (payload.type === 'token_count') {
+        const total = payload.info?.total_token_usage ?? payload.thread_token_usage ?? payload.usage;
+        if (total && typeof total === 'object') usage = total;
+        const last = payload.info?.last_token_usage ?? payload.last_token_usage;
+        if (last && typeof last === 'object') lastUsage = last;
+        if (Number.isFinite(payload.info?.model_context_window)) {
+          modelContextWindow = Math.trunc(payload.info.model_context_window);
         }
       }
       continue;
@@ -219,8 +241,10 @@ function parseRollout(file, stat) {
       continue;
     }
     if (record?.type === 'token_usage_record') {
-      const recordUsage = payload.thread_token_usage ?? payload.usage;
+      const recordUsage = payload.thread_token_usage ?? payload.usage ?? payload.info?.total_token_usage;
       if (recordUsage && typeof recordUsage === 'object') usage = recordUsage;
+      const recordLast = payload.last_token_usage ?? payload.info?.last_token_usage;
+      if (recordLast && typeof recordLast === 'object') lastUsage = recordLast;
     }
   }
 
@@ -235,6 +259,9 @@ function parseRollout(file, stat) {
     lastStart,
     lastComplete,
     usage,
+    lastUsage,
+    model,
+    modelContextWindow,
     updatedAt: Math.trunc(Math.max(lastTs, stat.mtimeMs)),
   };
 }
@@ -243,12 +270,18 @@ function parseRollout(file, stat) {
 function toAgent(thread, indexTitle) {
   const status = statusOf(thread);
   const title = clampText(indexTitle || thread.firstUser || basename(thread.cwd) || thread.threadId, TITLE_MAX);
+  const mappedUsage = usageOf(thread.usage);
+  const lastUsage = thread.lastUsage ? usageOf(thread.lastUsage) : null;
+  const quote = priceCodexUsage(mappedUsage, thread.model);
+  const contextUsed = thread.lastUsage ? toCount(thread.lastUsage.input_tokens) : 0;
+  const usage = applyQuote(mappedUsage, quote, { contextUsed, lastUsage });
+  if (thread.modelContextWindow > 0) usage.contextWindow = thread.modelContextWindow;
   const agent = {
     id: `codex:${thread.threadId}`,
     source: 'codex',
     title,
     status,
-    usage: usageOf(thread.usage),
+    usage,
     capabilities: { send: false, approve: false, cancel: false, upload: false },
     updatedAt: thread.updatedAt,
   };
@@ -273,15 +306,18 @@ function statusOf(thread) {
   return 'idle';
 }
 
-/** @param {object|undefined} raw @returns {{inputTokens:number,outputTokens:number,cacheReadTokens:number}} */
+/** @param {object|undefined} raw @returns {{inputTokens:number,outputTokens:number,cacheReadTokens:number,cacheWriteTokens:number}} */
 function usageOf(raw) {
-  if (!raw || typeof raw !== 'object') return { inputTokens: 0, outputTokens: 0, cacheReadTokens: 0 };
+  if (!raw || typeof raw !== 'object') {
+    return { inputTokens: 0, outputTokens: 0, cacheReadTokens: 0, cacheWriteTokens: 0 };
+  }
   const cached = toCount(raw.cached_input_tokens);
   // Codex input_tokens includes cached tokens; the unified model wants uncached input.
   return {
     inputTokens: Math.max(0, toCount(raw.input_tokens) - cached),
     outputTokens: toCount(raw.output_tokens),
     cacheReadTokens: cached,
+    cacheWriteTokens: 0,
   };
 }
 

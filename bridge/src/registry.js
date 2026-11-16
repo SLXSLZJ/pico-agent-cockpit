@@ -109,7 +109,7 @@ function statusOf(item, pending, lastOutput, now) {
   return 'idle';
 }
 
-/** @returns {{inputTokens:number,outputTokens:number,cacheReadTokens:number,contextUsed?:number,contextWindow?:number}} */
+/** @returns {{inputTokens:number,outputTokens:number,cacheReadTokens:number,cacheWriteTokens:number,model?:string,contextUsed?:number,contextWindow?:number}} */
 function usageOf(values) {
   const tokenUsage = values?.tokenUsage ?? {};
   const pressure = values?.contextPressure ?? {};
@@ -117,7 +117,11 @@ function usageOf(values) {
     inputTokens: toCount(tokenUsage.uncachedInputTokens),
     outputTokens: toCount(tokenUsage.outputTokens),
     cacheReadTokens: toCount(tokenUsage.cacheReadTokens),
+    cacheWriteTokens: 0,
   };
+  const selection = values?.modelSelection;
+  const model = selection?.next?.model ?? selection?.lastUsed?.model;
+  if (typeof model === 'string' && model.trim()) usage.model = model.trim();
   if (Number.isFinite(pressure.pressureTokens)) usage.contextUsed = Math.trunc(pressure.pressureTokens);
   if (Number.isFinite(pressure.contextWindow)) usage.contextWindow = Math.trunc(pressure.contextWindow);
   return usage;

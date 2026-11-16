@@ -802,8 +802,21 @@ class LiveEngine {
     for (const agent of agents) {
       if (agent.source !== 'dsh' || !agent.usage) continue;
       const sessionId = agent.id.slice('dsh:'.length);
-      const cost = this._computeCost(agent.usage, this._modelForSession(sessionId));
-      if (cost != null) agent.usage = { ...agent.usage, cost };
+      const model = this._modelForSession(sessionId);
+      const cost = this._computeCost(agent.usage, model);
+      if (cost == null) continue;
+      const tier = this._costTier();
+      const modelLabel = this.costModel === 'auto' ? model : normalizeCostModel(this.costModel);
+      agent.usage = {
+        ...agent.usage,
+        cost,
+        costCurrency: 'CNY',
+        model: agent.usage.model ?? modelLabel,
+        cacheWriteTokens: agent.usage.cacheWriteTokens ?? 0,
+        costNote:
+          `按 DeepSeek 官方 token 价估算（${tier === 'peak' ? '高峰' : '空闲'}时段；` +
+          `${modelLabel}；会话累计口径，可能高于今日实际；节假日未细分）`,
+      };
     }
   }
 

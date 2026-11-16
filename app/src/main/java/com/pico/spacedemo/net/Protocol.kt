@@ -186,9 +186,21 @@ object Protocol {
         inputTokens = json.optLong("inputTokens"),
         outputTokens = json.optLong("outputTokens"),
         cacheReadTokens = json.optLong("cacheReadTokens"),
+        cacheWriteTokens = json.optLong("cacheWriteTokens"),
+        lastInputTokens = json.optLong("lastInputTokens"),
+        lastOutputTokens = json.optLong("lastOutputTokens"),
+        lastCacheReadTokens = json.optLong("lastCacheReadTokens"),
+        lastCacheWriteTokens = json.optLong("lastCacheWriteTokens"),
         contextUsed = json.optLong("contextUsed"),
         contextWindow = json.optLong("contextWindow"),
         cost = json.optDouble("cost", 0.0),
+        costCurrency = if (json.has("costCurrency") && !json.isNull("costCurrency")) {
+            json.optString("costCurrency", "CNY")
+        } else {
+            "CNY"
+        },
+        costNote = json.textOrNull("costNote"),
+        model = json.textOrNull("model"),
     )
 
     private fun parseAccount(json: JSONObject): Account = Account(

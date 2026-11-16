@@ -39,7 +39,10 @@ fun HomePage() {
                 delay(300)
                 waits += 1
             }
-            val agent = AppStore.state.agents.firstOrNull()
+            val preferredSource = BridgeConfig.consumeDebugOpenDetailSource()
+            val agent = AppStore.state.agents.firstOrNull {
+                preferredSource == null || it.source == preferredSource
+            } ?: AppStore.state.agents.firstOrNull()
             if (agent != null) {
                 AppStore.selectAgent(agent.id)
                 navigator.openWindowContainer("AgentDetail", tag = "detail")

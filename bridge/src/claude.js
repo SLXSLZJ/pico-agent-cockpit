@@ -14,14 +14,18 @@
  *  - title: latest `ai-title.aiTitle`, else first real user message, else cwd basename.
  *  - status: session metadata `status=idle` -> idle; live pid + recent file activity -> running;
  *            otherwise a trailing assistant message -> done, anything else -> idle.
- *  - usage: summed over assistant messages (session lifetime), i.e. input + cache_creation as
- *            uncached input, cache_read as cacheReadTokens. Claude exposes no cost field.
+ *  - usage: per-message usage summed over distinct assistant message ids (session lifetime);
+ *            input_tokens is uncached input, cache_creation_input_tokens is cacheWriteTokens,
+ *            cache_read_input_tokens is cacheReadTokens. The last API call is exposed as last*.
+ *            Cost is an estimate from the model's public USD price table; unknown models are
+ *            left unpriced (never borrow another model's price).
  *  - capabilities are all false: this source is read-only.
  */
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { clampText, sortAgents } from './registry.js';
+import { applyQuote, priceClaudeUsage } from './pricing.js';
 
 const TITLE_MAX = 80;
 const OUTPUT_MAX = 600;
@@ -150,9 +154,13 @@ function parseSessionFile(file, stat) {
   let lastAssistant = null;
   let lastRole = null;
   let lastTs = 0;
+  let model = null;
   let inputTokens = 0;
   let outputTokens = 0;
   let cacheReadTokens = 0;
+  let cacheWriteTokens = 0;
+  let lastUsage = null;
+  const countedMessages = new Set();
 
   for (const line of text.split(/\r?\n/)) {
     if (!line) continue;
@@ -182,15 +190,33 @@ function parseSessionFile(file, stat) {
     }
     if (entry?.type === 'assistant' && entry?.message?.role === 'assistant') {
       lastRole = 'assistant';
+      if (typeof entry.message.model === 'string' && entry.message.model.trim()) {
+        model = entry.message.model.trim();
+      }
       const assistantText = messageText(entry.message.content);
       if (assistantText) {
         lastAssistant = { text: assistantText, at: Number.isFinite(at) ? at : 0 };
       }
       const usage = entry.message?.usage;
       if (usage && typeof usage === 'object') {
-        inputTokens += toCount(usage.input_tokens) + toCount(usage.cache_creation_input_tokens);
-        outputTokens += toCount(usage.output_tokens);
-        cacheReadTokens += toCount(usage.cache_read_input_tokens);
+        // Claude Code may split one API message across multiple transcript rows
+        // (thinking/text/tool-use) with the same message id; count usage once.
+        const messageId = typeof entry.message.id === 'string' ? entry.message.id : '';
+        const firstSeen = !messageId || !countedMessages.has(messageId);
+        if (messageId) countedMessages.add(messageId);
+        if (firstSeen) {
+          const current = {
+            inputTokens: toCount(usage.input_tokens),
+            outputTokens: toCount(usage.output_tokens),
+            cacheReadTokens: toCount(usage.cache_read_input_tokens),
+            cacheWriteTokens: toCount(usage.cache_creation_input_tokens),
+          };
+          inputTokens += current.inputTokens;
+          outputTokens += current.outputTokens;
+          cacheReadTokens += current.cacheReadTokens;
+          cacheWriteTokens += current.cacheWriteTokens;
+          lastUsage = current;
+        }
       }
     }
   }
@@ -203,20 +229,27 @@ function parseSessionFile(file, stat) {
     lastAssistant,
     lastRole,
     lastTs,
+    model,
     updatedAt: Math.max(lastTs, stat.mtimeMs),
-    usage: { inputTokens, outputTokens, cacheReadTokens },
+    usage: { inputTokens, outputTokens, cacheReadTokens, cacheWriteTokens },
+    lastUsage,
   };
 }
 
 /** @param {object} session @param {object|undefined} meta @param {import('node:fs').Stats} stat */
 function toAgent(session, meta, stat) {
   const status = statusOf(session, meta, stat);
+  const quote = priceClaudeUsage(session.usage, session.model);
+  const contextUsed = session.lastUsage
+    ? session.lastUsage.inputTokens + session.lastUsage.cacheReadTokens + session.lastUsage.cacheWriteTokens
+    : 0;
+  const usage = applyQuote(session.usage, quote, { contextUsed, lastUsage: session.lastUsage });
   const agent = {
     id: `claude-code:${session.sessionId}`,
     source: 'claude-code',
     title: clampText(session.aiTitle || session.firstUser || basename(session.cwd) || session.sessionId, TITLE_MAX),
     status,
-    usage: session.usage,
+    usage,
     capabilities: { send: false, approve: false, cancel: false, upload: false },
     updatedAt: Math.trunc(Math.max(session.updatedAt, Number(meta?.updatedAt) || 0, stat.mtimeMs)),
   };
@@ -240,7 +273,13 @@ function metaOnlyAgent(sessionId, meta) {
     source: 'claude-code',
     title: clampText(basename(meta?.cwd) || sessionId, TITLE_MAX),
     status,
-    usage: { inputTokens: 0, outputTokens: 0, cacheReadTokens: 0 },
+    usage: {
+      inputTokens: 0,
+      outputTokens: 0,
+      cacheReadTokens: 0,
+      cacheWriteTokens: 0,
+      costCurrency: 'USD',
+    },
     capabilities: { send: false, approve: false, cancel: false, upload: false },
     updatedAt: Math.trunc(updatedAt),
   };

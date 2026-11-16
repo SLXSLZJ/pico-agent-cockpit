@@ -413,7 +413,11 @@ internal fun formatTokens(value: Long): String = String.format(Locale.US, "%,d",
 internal fun formatMoney(value: Double): String = String.format(Locale.US, "%.2f", value)
 
 /** 成本展示：未提供计价（<=0）时不伪造成 ¥0.00。 */
-internal fun formatCost(value: Double): String =
-    if (value <= 0.0) "—（未计价）" else "¥${formatMoney(value)}"
+internal fun formatCost(value: Double, currency: String = "CNY"): String {
+    if (value <= 0.0) return "—（未计价）"
+    val symbol = if (currency.equals("USD", ignoreCase = true)) "$" else "¥"
+    val amount = if (value < 0.01) String.format(Locale.US, "%.4f", value) else formatMoney(value)
+    return "$symbol$amount"
+}
 
 // endregion

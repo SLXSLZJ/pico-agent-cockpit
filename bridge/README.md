@@ -7,6 +7,8 @@ PC 侧常驻进程：把本机 DSH（DeepSeek Harness）里的 Agent 会话映�
 把两个 CLI 的历史/运行中会话并入同一份 snapshot；这两个 source 只读（`capabilities` 全 `false`），
 不发送 prompt、不审批、不取消。DSH 掉线时文件源照常工作。
 
+**用量口径**：DSH 的 token 来自会话 `tokenUsage` projections（实际累计）；Claude/Codex 从本地 JSONL 解析会话累计 token、缓存读写和最近一次调用。成本是估算值：DSH 按 DeepSeek 官方 CNY 单价，Claude/Codex 按公开 USD 单价；未知模型只显示 token、不猜价格。
+
 - Node.js ESM，无 TS 构建；依赖 `ws`、`yaml`、`ssh2`；Node >= 20 即可运行（Codex `.zst` 解压依赖内置 zstd：Node >= 22.15/24，旧版会跳过压缩 rollout 并在 `/health` 记录）
 - 协议契约：[`docs/spatial-bridge-protocol.md`](../docs/spatial-bridge-protocol.md)
 - DSH API 依据（0.2.2-rc.1 实测）：[`docs/research/dsh-bridge-internal-report.md`](../docs/research/dsh-bridge-internal-report.md)
