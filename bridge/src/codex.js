@@ -282,7 +282,7 @@ function toAgent(thread, indexTitle) {
     title,
     status,
     usage,
-    capabilities: { send: false, approve: false, cancel: false, upload: false },
+    capabilities: { send: true, approve: true, cancel: true, upload: false },
     updatedAt: thread.updatedAt,
   };
   if (typeof thread.cwd === 'string' && thread.cwd.length > 0) agent.cwd = thread.cwd;

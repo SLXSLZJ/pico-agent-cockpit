@@ -667,8 +667,10 @@ private fun ComposerCard(agent: Agent) {
         Text(
             text = if (canSend) {
                 "发送后结果显示在下方「最近输出」（${text.length}/500）"
+            } else if (agent.source == "claude-code") {
+                "Claude Code 为只读来源；请在看板切回 DSH / Codex 会话再发送。"
             } else {
-                "Claude Code / Codex 为只读来源；请在看板切回 DSH 会话再发送。"
+                "该来源为只读；请在看板切回 DSH / Codex 会话再发送。"
             },
             color = PicoTheme.colorScheme.labelTertiary,
             style = PicoTheme.typography.bodySmall,

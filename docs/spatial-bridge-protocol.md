@@ -113,15 +113,17 @@
 
 ## 4. 动作语义
 
-| action | payload | 桥接实现（DSH） |
-|---|---|---|
-| `send_message` | `{text:string}` | `session/prompt {requestId, sessionId, mode:"queue", content:[{type:"text",text}]}` |
-| `cancel` | `{}` | `session/cancel {request:{sessionId}}` |
-| `approve` | `{pendingId:string, value:"allowed-once"}` | `POST /api/$events/result {clientId,eventId,outcome:{kind:"result",value}}` |
-| `reject` | `{pendingId:string}` | 同上 `value:"rejected"` |
-| `answer` | `{pendingId:string, answers:[{id,selected,custom?}]}` | `userQuestions/answer` |
-| `new_task` | `{text:string, cwd?:string}` | `session/create` → `session/prompt`；返回新 agentId |
-| `refresh` | `{}` | 重新拉 `session/list` |
+| action | payload | DSH | Codex（实验可写） |
+|---|---|---|---|
+| `send_message` | `{text:string}` | `session/prompt {requestId, sessionId, mode:"queue", content:[{type:"text",text}]}` | `thread/resume` + `turn/start`（app-server JSON-RPC） |
+| `cancel` | `{}` | `session/cancel {request:{sessionId}}` | `turn/interrupt {threadId, turnId}` |
+| `approve` | `{pendingId:string, value:"allowed-once"}` | `POST /api/$events/result {clientId,eventId,outcome:{kind:"result",value}}` | 审批请求回 `{decision:"accept"}` |
+| `reject` | `{pendingId:string}` | 同上 `value:"rejected"` | 审批请求回 `{decision:"decline"}` |
+| `answer` | `{pendingId:string, answers:[{id,selected,custom?}]}` | `userQuestions/answer` | 暂不支持 |
+| `new_task` | `{text:string, cwd?:string}` | `session/create` → `session/prompt`；返回新 agentId | 暂不支持 |
+| `refresh` | `{}` | 重新拉 `session/list` | 重新扫描 Codex 文件源 |
+
+Codex 可写适配把 app-server 的 `item/agentMessage/delta`、`turn/started|completed`、`thread/status/changed`、`thread/tokenUsage/updated` 映射成 `agent.updated`；审批请求会以 `pending` 形式下发，审批结果通过 `pendingId` 回传。Claude Code 仍为只读。
 
 ## 5. 演示模式（Demo Mode）
 

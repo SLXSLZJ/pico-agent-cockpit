@@ -3,11 +3,16 @@
 PC 侧常驻进程：把本机 DSH（DeepSeek Harness）里的 Agent 会话映射成统一 Agent 模型，
 通过 WebSocket 提供给 PICO 头显 App（Spatial Bridge 协议 v0）；同时提供无需 DSH 的演示模式（3 个脚本化 mock agent）。
 
-第二周起增加 **Claude Code / Codex 只读适配**：直接轮询 `~/.claude` 与 `~/.codex` 的会话文件，
-把两个 CLI 的历史/运行中会话并入同一份 snapshot；这两个 source 只读（`capabilities` 全 `false`），
-不发送 prompt、不审批、不取消。DSH 掉线时文件源照常工作。
+Claude Code 仍为只读适配；Codex 增加**可写适配器（实验）**：通过 `codex app-server` 恢复会话、发送指令、流式显示输出、接收审批/停止命令；文件适配继续负责发现与会话历史。Claude Code 不发送 prompt、不审批、不取消。DSH 掉线时这两个 source 照常工作。
 
 **用量口径**：DSH 的 token 来自会话 `tokenUsage` projections（实际累计）；Claude/Codex 从本地 JSONL 解析会话累计 token、缓存读写和最近一次调用。成本是估算值：DSH 按 DeepSeek 官方 CNY 单价，Claude/Codex 按公开 USD 单价；未知模型只显示 token、不猜价格。
+
+### Codex 可写适配（实验）
+
+- 需要 Codex CLI（0.167+，已登录）与可用 `app-server`；桥默认从 npm 安装目录寻找 `codex.exe`，也可用 `--codex-bin` 指定。
+- 第一次发送时才启动 `codex app-server`，启动/加载会话可能需要几秒；后续复用进程。
+- 支持：给已有 `codex:` 会话发送指令、停止当前轮、批准/拒绝命令与文件修改审批；审批卡会出现在详情页。
+- 不支持：Codex 的 `request_user_input` 交互问题（目前自动空回答）、新建 Codex 会话、非本地 app-server。Claude Code 仍只读。
 
 - Node.js ESM，无 TS 构建；依赖 `ws`、`yaml`、`ssh2`；Node >= 20 即可运行（Codex `.zst` 解压依赖内置 zstd：Node >= 22.15/24，旧版会跳过压缩 rollout 并在 `/health` 记录）
 - 协议契约：[`docs/spatial-bridge-protocol.md`](../docs/spatial-bridge-protocol.md)
@@ -27,10 +32,10 @@ node src/index.js --mode demo --host 127.0.0.1 --port 8765 --token dev-token
 # 实况模式（默认 mode=live）：连本机 DSH Web（默认 http://127.0.0.1:10039）
 node src/index.js --mode live --host 127.0.0.1 --port 8765 --token dev-token
 
-# 多 Agent 只读聚合：DSH + Claude Code + Codex（后两者只读）
+# 多 Agent 聚合：DSH + Claude Code（只读）+ Codex（可写，需 Codex CLI）
 node src/index.js --mode live --sources dsh,claude,codex --port 8765 --token dev-token
 
-# 只读文件源（完全不连 DSH；适合只观察 Claude/Codex）
+# 文件源（完全不连 DSH；Codex 可写需本机 Codex CLI 已登录）
 node src/index.js --mode live --sources claude,codex --port 8765 --token dev-token
 
 # 自定义 home（测试/多用户环境）
@@ -61,7 +66,7 @@ node src/index.js --mode demo --host 0.0.0.0 --port 8765 --token dev-token
 
 | 参数 | 默认 | 说明 |
 |---|---|---|
-| `--mode live\|demo` | `live` | `live` = DSH 和/或只读文件源；`demo` 脚本化 mock（忽略 `--sources`） |
+| `--mode live\|demo` | `live` | `live` = DSH 和/或文件源；`demo` 脚本化 mock（忽略 `--sources`） |
 | `--sources <list>` | `dsh` | 逗号列表 `dsh,claude,codex`；可只开 `claude,codex`，也可三个全开 |
 | `--host <ip>` | `127.0.0.1` | 绑定地址；`0.0.0.0` 供模拟器/真机联调（会打印 LAN 提示） |
 | `--port <port>` | `8765` | WS + HTTP 同端口 |
@@ -71,6 +76,8 @@ node src/index.js --mode demo --host 0.0.0.0 --port 8765 --token dev-token
 | `--credentials <path>` | `~/.dsh/.credentials.yaml` | 凭据文件路径 |
 | `--claude-home <dir>` | `~/.claude` | Claude Code 数据目录（`projects/**.jsonl` + `sessions/*.json`） |
 | `--codex-home <dir>` | `~/.codex` | Codex 数据目录（`sessions/**/rollout-*.jsonl(.zst)` + `session_index.jsonl`） |
+| `--codex-bin <path>` | 自动检测 | Codex 可执行文件（可写适配器启动 `app-server` 用） |
+| `--codex-approval <mode>` | `on-request` | Codex 审批策略：`on-request` / `untrusted` / `never` / `granular` |
 | `--source-poll-ms` | `1500` | Claude/Codex 文件轮询间隔（毫秒，最小 500） |
 | `--poll-ms` | `10000` | live `session/list` 轮询 |
 | `--account-poll-ms` | `60000` | live 账户轮询 |

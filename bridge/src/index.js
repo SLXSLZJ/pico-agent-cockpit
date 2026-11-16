@@ -18,6 +18,7 @@ import path from 'node:path';
 import { authenticate, AuthError, normalizeDshUrl, defaultCredentialsPath } from './auth.js';
 import { ClaudeAdapter } from './claude.js';
 import { CodexAdapter } from './codex.js';
+import { CodexWritable } from './codex-writable.js';
 import { assessDshVersion, computeCompatStatus, emptyFeatures, TESTED_DSH_VERSIONS } from './compat.js';
 import { DshClient, DshEventStream, DshRpcError } from './dsh.js';
 import { parseTurns } from './history.js';import { AgentRegistry, clampText, mapDshSessionItem, sortAgents } from './registry.js';
@@ -35,12 +36,13 @@ const MERGE_MS = 100;
 const SNAPSHOT_MS = 30_000;
 const DEMO_STEP_MS = 4_000;
 const OUTPUT_ENRICH_LIMIT = 8;
+const CODEX_OUTPUT_MAX = 100_000;
 const CONTEXT_ENRICH_LIMIT = 6;
 const CONTEXT_CACHE_MS = 60_000;
 const HISTORY_CACHE_MS = 30_000;
 const DEFAULT_PRESET = 'minimal';
 const EVENT_MAX_ATTEMPTS = 50;
-const READ_ONLY_SOURCE_PREFIXES = ['claude-code:', 'codex:'];
+const READ_ONLY_SOURCE_PREFIXES = ['claude-code:'];
 
 /**
  * DeepSeek 官方价格（2026-11，单位：元 / 百万 tokens；空闲时段为高峰价的一半）。
@@ -156,6 +158,10 @@ class LiveEngine {
     this._dshError = null;
     this._sshTunnel = null;
     this.sshInfo = null;
+    this._codexWritable = null;
+    this._codexOverlay = new Map();
+    this._codexBin = options.codexBin;
+    this._codexApproval = options.codexApproval || 'on-request';
     if (this.sources.includes('claude')) {
       this._fileSources.set('claude', {
         adapter: new ClaudeAdapter({ home: options.claudeHome, log }),
@@ -279,6 +285,8 @@ class LiveEngine {
     this.events?.stop();
     this.events = null;
     this.registry.dispose();
+    await this._codexWritable?.close();
+    this._codexWritable = null;
     if (this._sshTunnel) {
       await this._sshTunnel.close().catch(() => {});
       this._sshTunnel = null;
@@ -318,7 +326,10 @@ class LiveEngine {
         }
         const previousAgents = state.agents;
         const next = new Map();
-        for (const agent of agents) if (agent?.id) next.set(agent.id, agent);
+        for (const agent of agents) {
+          if (!agent?.id) continue;
+          next.set(agent.id, name === 'codex' ? this._mergeCodexOverlay(agent) : agent);
+        }
         const changed = [];
         for (const [id, agent] of next) {
           let signature;
@@ -377,6 +388,7 @@ class LiveEngine {
       sources[name] = state
         ? { ...state.health, count: state.agents.size }
         : { enabled: false, connected: false, lastEventAt: null, count: 0, lastError: null };
+      if (name === 'codex') sources[name].writable = Boolean(this._codexWritable?.ready);
     }
     const fileDegraded = [...this._fileSources.values()].some((state) => state.health.connected !== true);
     const degraded = dshEnabled
@@ -1198,6 +1210,164 @@ class LiveEngine {
   }
 
   /**
+   * Merge a live Codex app-server overlay into a file-adapter agent.
+   * @param {object} agent
+   * @returns {object}
+   */
+  _mergeCodexOverlay(agent) {
+    const overlay = this._codexOverlay.get(agent.id);
+    if (!overlay) return agent;
+    if (overlay.expiresAt && Date.now() > overlay.expiresAt && !(overlay.pending?.length > 0)) {
+      this._codexOverlay.delete(agent.id);
+      return agent;
+    }
+    const pending = overlay.pending?.length ? overlay.pending : agent.pending;
+    const merged = {
+      ...agent,
+      ...(overlay.status ? { status: overlay.status } : {}),
+      ...(overlay.lastOutput ? { lastOutput: overlay.lastOutput } : {}),
+      ...(overlay.usage ? { usage: { ...(agent.usage ?? {}), ...overlay.usage } } : {}),
+      ...(pending?.length ? { pending } : {}),
+      capabilities: { ...agent.capabilities, send: true, approve: true, cancel: true },
+      updatedAt: Math.max(Number(agent.updatedAt) || 0, Number(overlay.updatedAt) || 0),
+    };
+    if (pending?.length) merged.status = 'waiting_approval';
+    return merged;
+  }
+
+  /** @param {string} agentId */
+  _publishCodexOverlay(agentId) {
+    const state = this._fileSources.get('codex');
+    const current = state?.agents.get(agentId);
+    if (!state || !current) return;
+    const merged = this._mergeCodexOverlay(current);
+    state.agents.set(agentId, merged);
+    state.signatures.set(agentId, JSON.stringify(merged));
+    this._emit({ type: 'agent.updated', agent: merged, at: Date.now() });
+  }
+
+  /** @param {object} event */
+  _onCodexWritable(event) {
+    const agentId = event?.agentId;
+    if (typeof agentId !== 'string' || !agentId.startsWith('codex:')) return;
+    const now = Date.now();
+    const overlay = this._codexOverlay.get(agentId) ?? {};
+    overlay.updatedAt = now;
+    if (event.type === 'pending') {
+      overlay.pending = [event.pending];
+      overlay.status = 'waiting_approval';
+      overlay.expiresAt = 0;
+      log(`[codex] approval requested for ${agentId}`);
+    } else if (event.type === 'resolved') {
+      overlay.pending = [];
+      overlay.status = 'running';
+      log(`[codex] approval resolved for ${agentId}`);
+    } else if (event.type === 'status') {
+      overlay.status = event.status;
+      if (event.status === 'done' || event.status === 'idle') {
+        overlay.expiresAt = now + 60_000;
+        overlay.pending = [];
+      } else {
+        overlay.expiresAt = 0;
+      }
+    } else if (event.type === 'delta') {
+      const previous = overlay.lastOutput?.text ?? '';
+      const nextText = clampText(previous + String(event.text ?? ''), CODEX_OUTPUT_MAX);
+      overlay.lastOutput = { text: nextText, at: now };
+    } else if (event.type === 'output') {
+      overlay.lastOutput = { text: clampText(event.text, CODEX_OUTPUT_MAX), at: event.at ?? now };
+    } else if (event.type === 'usage') {
+      overlay.usage = event.usage;
+    } else if (event.type === 'error') {
+      log(`[codex] agent error: ${clampText(event.message ?? 'error', 160)}`);
+      overlay.status = 'idle';
+      overlay.expiresAt = now + 10_000;
+    } else if (event.type === 'turn') {
+      const turn = event.turn ?? {};
+      if (turn.status === 'failed') {
+        log(`[codex] turn failed: ${clampText(turn.error?.message ?? 'unknown', 160)}`);
+      }
+    }
+    this._codexOverlay.set(agentId, overlay);
+    this._publishCodexOverlay(agentId);
+  }
+
+  async _ensureCodexWritable() {
+    if (!this._fileSources.has('codex')) throw new Error('Codex source is not enabled (--sources)');
+    if (!this._codexWritable) {
+      this._codexWritable = new CodexWritable({
+        log,
+        command: this._codexBin,
+        cwd: this.defaultCwd,
+        approvalPolicy: this._codexApproval,
+        onEvent: (event) => this._onCodexWritable(event),
+      });
+    }
+    await this._codexWritable.start();
+    return this._codexWritable;
+  }
+
+  /**
+   * @param {string} action
+   * @param {object} payload
+   * @param {string} agentId
+   * @returns {Promise<{ok:boolean,error?:string,data?:object}>}
+   */
+  async _handleCodexAction(action, payload, agentId) {
+    const threadId = agentId.slice('codex:'.length);
+    if (!threadId) return { ok: false, error: 'agentId is required' };
+    try {
+      if (action === 'refresh') {
+        await this._scanSources();
+        return { ok: true, data: { agents: this.getAgents().length, at: Date.now() } };
+      }
+      const codex = await this._ensureCodexWritable();
+      if (action === 'send_message') {
+        const text = typeof payload.text === 'string' ? payload.text.trim() : '';
+        if (!text) return { ok: false, error: 'payload.text is required' };
+        const overlay = this._codexOverlay.get(agentId) ?? {};
+        overlay.status = 'running';
+        overlay.updatedAt = Date.now();
+        overlay.expiresAt = 0;
+        this._codexOverlay.set(agentId, overlay);
+        this._publishCodexOverlay(agentId);
+        const result = await codex.startTurn(threadId, text);
+        log(`[codex] turn/start accepted for ${agentId}`);
+        setTimeout(() => void this._scanSources(), 600).unref?.();
+        return { ok: true, data: { agentId, accepted: true, turnId: result.turnId } };
+      }
+      if (action === 'cancel') {
+        const result = await codex.cancel(threadId);
+        log(`[codex] turn/interrupt accepted for ${agentId}`);
+        return { ok: true, data: { agentId, cancelled: true, turnId: result.turnId } };
+      }
+      if (action === 'approve' || action === 'reject') {
+        const result = await codex.resolveApproval(
+          threadId,
+          typeof payload.pendingId === 'string' ? payload.pendingId : undefined,
+          action === 'approve',
+        );
+        this._scheduleRefresh(300);
+        return { ok: true, data: { agentId, pendingId: result.pendingId, decision: result.decision } };
+      }
+      if (action === 'answer') {
+        return { ok: false, error: 'Codex questions are not supported yet' };
+      }
+      return { ok: false, error: `unknown Codex action: ${action}` };
+    } catch (error) {
+      log(`[codex] action ${action} failed: ${clampText(error?.message ?? error, 160)}`);
+      const overlay = this._codexOverlay.get(agentId);
+      if (overlay && overlay.status === 'running') {
+        overlay.status = 'idle';
+        overlay.updatedAt = Date.now();
+        overlay.expiresAt = Date.now() + 10_000;
+        this._publishCodexOverlay(agentId);
+      }
+      return { ok: false, error: clampText(error?.message ?? 'Codex action failed', 300) };
+    }
+  }
+
+  /**
    * Translate one headset action into DSH calls.
    * @param {object} frame protocol action frame
    * @returns {Promise<{ok:boolean,error?:string,data?:object}>}
@@ -1206,6 +1376,9 @@ class LiveEngine {
     const action = String(frame?.action ?? '');
     const payload = frame?.payload && typeof frame.payload === 'object' ? frame.payload : {};
     const agentId = typeof frame?.agentId === 'string' ? frame.agentId : '';
+    if (agentId.startsWith('codex:')) {
+      return this._handleCodexAction(action, payload, agentId);
+    }
     const sessionIdOf = (id) => (id.startsWith('dsh:') ? id.slice('dsh:'.length) : id);
     const readOnlySource = READ_ONLY_SOURCE_PREFIXES.find((prefix) => agentId.startsWith(prefix));
     if (readOnlySource) {
@@ -1420,6 +1593,8 @@ Options:
   --credentials <path>      DSH credentials YAML (default ~/.dsh/.credentials.yaml)
   --claude-home <dir>       Claude Code home (default ~/.claude)
   --codex-home <dir>        Codex home (default ~/.codex)
+  --codex-bin <path>        Codex executable for writable app-server (default: auto-detect)
+  --codex-approval <mode>   Codex approval policy: on-request (default), untrusted, never, granular
   --source-poll-ms <ms>     read-only file adapter scan interval (default 1500)
   --poll-ms <ms>            live session/list poll interval (default 10000)
   --account-poll-ms <ms>    live account poll interval (default 60000)
@@ -1520,6 +1695,8 @@ async function main() {
     sourcePollMs: Math.max(500, numberArg(args.sourcePollMs, SOURCE_POLL_MS)),
     claudeHome: String(args.claudeHome ?? path.join(os.homedir(), '.claude')),
     codexHome: String(args.codexHome ?? path.join(os.homedir(), '.codex')),
+    codexBin: typeof args.codexBin === 'string' ? args.codexBin : undefined,
+    codexApproval: typeof args.codexApproval === 'string' ? args.codexApproval : 'on-request',
     pollMs: Math.max(1_000, numberArg(args.pollMs, LIVE_POLL_MS)),
     accountPollMs: Math.max(5_000, numberArg(args.accountPollMs, ACCOUNT_POLL_MS)),
     eventsMaxAttempts: Math.max(1, numberArg(args.eventsMaxAttempts, EVENT_MAX_ATTEMPTS)),
