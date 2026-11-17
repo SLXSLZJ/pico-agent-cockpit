@@ -12,7 +12,7 @@
  */
 
 /** Exact DSH versions verified with the current bridge. */
-export const TESTED_DSH_VERSIONS = ['0.2.2-rc.1'];
+export const TESTED_DSH_VERSIONS = ['0.2.2-rc.1', '0.2.2-rc.3'];
 
 /**
  * @param {string|undefined|null} version

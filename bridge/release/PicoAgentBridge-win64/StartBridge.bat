@@ -1,9 +1,9 @@
-﻿@echo off
+@echo off
 chcp 65001 >nul
 title PICO Agent Bridge (live)
 echo ============================================
 echo  PICO Agent Bridge - live mode
-echo  DSH + Claude Code + Codex read-only sources
+echo  DSH + Claude Code (read-only) + Codex (writable)
 echo ============================================
 echo.
 echo  1. Keep this window open while using the headset.

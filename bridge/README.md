@@ -72,7 +72,7 @@ node src/index.js --mode demo --host 0.0.0.0 --port 8765 --token dev-token
 | `--host <ip>` | `127.0.0.1` | 绑定地址；`0.0.0.0` 供模拟器/真机联调（会打印 LAN 提示） |
 | `--port <port>` | `8765` | WS + HTTP 同端口 |
 | `--token <dev-token>` | `dev-token` | 头显 WS 鉴权 token（`?token=` 不匹配 → close 4401） |
-| `--dsh-url <url>` | `http://127.0.0.1:10039` | DSH Web 地址 |
+| `--dsh-url <url>` | 自动检测 | DSH Web 地址；默认扫描本机 DSH 进程监听的端口（新版本可能随机分配，如 14640），也可显式指定 |
 | `--dsh-token <token\|url>` | — | DSH 启动 token 或启动 URL；优先 `GET /?token=` 换 owner cookie，失败回落凭据派生 |
 | `--credentials <path>` | `~/.dsh/.credentials.yaml` | 凭据文件路径 |
 | `--claude-home <dir>` | `~/.claude` | Claude Code 数据目录（`projects/**.jsonl` + `sessions/*.json`） |

@@ -23,7 +23,7 @@
 
 ## 路径 B：连接真实 DSH（约 2 分钟）
 
-**电脑要求**：Windows 10/11 x64；已安装并启动 DeepSeek Harness（默认 `127.0.0.1:10039`）。
+**电脑要求**：Windows 10/11 x64；已安装并启动 DeepSeek Harness。桥会自动发现本机 DSH 端口（新版本可能随机，如 14640），无需手动填写。
 
 1. 解压 `PicoAgentBridge-win64.zip`；
 2. 双击 `StartBridge.bat`，保持窗口打开；

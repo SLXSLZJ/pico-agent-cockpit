@@ -21,6 +21,7 @@ import { CodexAdapter } from './codex.js';
 import { CodexWritable } from './codex-writable.js';
 import { assessDshVersion, computeCompatStatus, emptyFeatures, TESTED_DSH_VERSIONS } from './compat.js';
 import { DshClient, DshEventStream, DshRpcError } from './dsh.js';
+import { discoverDshUrl } from './dsh-discovery.js';
 import { parseTurns } from './history.js';import { AgentRegistry, clampText, mapDshSessionItem, sortAgents } from './registry.js';
 import { MockEngine } from './mock.js';
 import { DEFAULT_DISCOVERY_PORT, DiscoveryResponder, PairingManager } from './pairing.js';
@@ -236,6 +237,11 @@ class LiveEngine {
   }
 
   async _startDsh() {
+    if (this.options.dshAuto) {
+      const found = await discoverDshUrl({ explicitUrl: 'auto', log });
+      this.options.dshUrl = found.url;
+      log(`[auth] DSH endpoint: ${found.url} (${found.source})`);
+    }
     this.auth = await authenticate({
       dshUrl: this.options.dshUrl,
       dshToken: this.options.dshToken,
@@ -1578,7 +1584,7 @@ Options:
   --host <ip>               bind address (default 127.0.0.1; use 0.0.0.0 only for the emulator)
   --port <port>             WS/HTTP port (default 8765)
   --token <dev-token>       dev token required by ws://<host>:<port>/ws?token=... (default dev-token)
-  --dsh-url <url>           DSH Web base URL (default http://127.0.0.1:10039)
+  --dsh-url <url>           DSH Web base URL (default auto-detect; explicit URL also accepted)
   --dsh-token <token|url>   DSH launch token or launch URL; exchanged for the owner cookie first
   --launch-token <token>    alias of --dsh-token
   --ssh <user@host[:port]>  reach a remote DSH through an SSH local tunnel
@@ -1704,7 +1710,8 @@ async function main() {
     maxAgents: numberArg(args.maxAgents, MAX_AGENTS),
     mergeMs: Math.max(10, numberArg(args.mergeMs, MERGE_MS)),
     stepMs: Math.max(500, numberArg(args.stepMs, DEMO_STEP_MS)),
-    dshUrl: String(args.dshUrl ?? 'http://127.0.0.1:10039'),
+    dshUrl: String(args.dshUrl ?? 'auto'),
+    dshAuto: !ssh && (args.dshUrl === undefined || args.dshUrl === 'auto' || args.dshUrl === true),
     dshToken,
     ssh,
     credentialsPath: typeof args.credentials === 'string' ? args.credentials : defaultCredentialsPath(),
@@ -1716,6 +1723,10 @@ async function main() {
     let tunnel = null;
     let selfTestUrl = options.dshUrl;
     try {
+      if (options.dshAuto) {
+        const found = await discoverDshUrl({ explicitUrl: 'auto', log });
+        selfTestUrl = found.url;
+      }
       if (ssh) {
         tunnel = await openSshTunnel({
           host: ssh.host,
