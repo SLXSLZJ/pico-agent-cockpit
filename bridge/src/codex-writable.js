@@ -91,6 +91,11 @@ export class CodexWritable {
     this.stderrLines = 0;
   }
 
+  /** True while a turn or approval is still in flight; false after completion. */
+  get busy() {
+    return this.turnByThread.size > 0 || this.serverRequests.size > 0;
+  }
+
   async start() {
     if (this.ready) return this;
     if (this.starting) return this.starting;
@@ -110,6 +115,9 @@ export class CodexWritable {
         }
       : resolveCodexCommand();
     this.log(`[codex] starting app-server (${resolved.label})`);
+    this.loadedThreads.clear();
+    this.turnByThread.clear();
+    this.serverRequests.clear();
     const child = spawn(resolved.command, ['app-server', '--listen', 'stdio://'], {
       cwd: this.cwd,
       env: process.env,

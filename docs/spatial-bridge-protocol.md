@@ -125,6 +125,8 @@
 
 Codex 可写适配把 app-server 的 `item/agentMessage/delta`、`turn/started|completed`、`thread/status/changed`、`thread/tokenUsage/updated` 映射成 `agent.updated`；审批请求会以 `pending` 形式下发，审批结果通过 `pendingId` 回传。Claude Code 仍为只读。
 
+Codex 线程是单写入者：桥在发送/运行/审批期间持有 writer，一轮完成后约 8 秒自动关闭 app-server 释放；若电脑端 Codex Desktop/TUI 已打开同一线程，头显发送会被拒绝，不会破坏电脑端会话。
+
 ## 5. 演示模式（Demo Mode）
 
 - 桥以 `--demo` 启动：无 DSH 连接，按脚本周期推送 mock agents（running → waiting_approval → done），支持动作回执（模拟成功）。

@@ -163,6 +163,7 @@ class LiveEngine {
     this._codexOverlay = new Map();
     this._codexBin = options.codexBin;
     this._codexApproval = options.codexApproval || 'on-request';
+    this._codexReleaseTimer = null;
     if (this.sources.includes('claude')) {
       this._fileSources.set('claude', {
         adapter: new ClaudeAdapter({ home: options.claudeHome, log }),
@@ -291,6 +292,10 @@ class LiveEngine {
     this.events?.stop();
     this.events = null;
     this.registry.dispose();
+    if (this._codexReleaseTimer) {
+      clearTimeout(this._codexReleaseTimer);
+      this._codexReleaseTimer = null;
+    }
     await this._codexWritable?.close();
     this._codexWritable = null;
     if (this._sshTunnel) {
@@ -1288,18 +1293,48 @@ class LiveEngine {
       log(`[codex] agent error: ${clampText(event.message ?? 'error', 160)}`);
       overlay.status = 'idle';
       overlay.expiresAt = now + 10_000;
+      this._scheduleCodexRelease();
     } else if (event.type === 'turn') {
       const turn = event.turn ?? {};
       if (turn.status === 'failed') {
         log(`[codex] turn failed: ${clampText(turn.error?.message ?? 'unknown', 160)}`);
       }
     }
+    if (event.type === 'status' && (event.status === 'done' || event.status === 'idle')) {
+      this._scheduleCodexRelease();
+    }
     this._codexOverlay.set(agentId, overlay);
     this._publishCodexOverlay(agentId);
   }
 
+  /**
+   * Codex app-server keeps an exclusive thread-store writer for as long as its
+   * process is alive, even after thread/unsubscribe. Stop it after a short idle
+   * window so Codex Desktop/TUI can reopen the session; the next headset command
+   * starts a fresh app-server and resumes the thread.
+   */
+  _scheduleCodexRelease() {
+    if (this._codexReleaseTimer) clearTimeout(this._codexReleaseTimer);
+    this._codexReleaseTimer = setTimeout(async () => {
+      this._codexReleaseTimer = null;
+      const codex = this._codexWritable;
+      if (!codex) return;
+      if (codex.busy) {
+        this._scheduleCodexRelease();
+        return;
+      }
+      this._codexWritable = null;
+      await codex.close().catch(() => {});
+      log('[codex] app-server stopped; thread writer released for Codex Desktop/TUI');
+    }, 8_000);
+  }
+
   async _ensureCodexWritable() {
     if (!this._fileSources.has('codex')) throw new Error('Codex source is not enabled (--sources)');
+    if (this._codexReleaseTimer) {
+      clearTimeout(this._codexReleaseTimer);
+      this._codexReleaseTimer = null;
+    }
     if (!this._codexWritable) {
       this._codexWritable = new CodexWritable({
         log,
