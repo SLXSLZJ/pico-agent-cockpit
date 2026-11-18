@@ -338,7 +338,7 @@ private fun AgentOutputCard(agent: Agent) {
                             color = PicoTheme.colorScheme.labelTertiary,
                             style = PicoTheme.typography.bodySmall,
                         )
-                        ElevatedButton(
+                        Button(
                             onClick = {
                                 historyOffset += 1
                             },
@@ -348,7 +348,7 @@ private fun AgentOutputCard(agent: Agent) {
                             Text("上一轮")
                         }
                         if (!onLatest) {
-                            ElevatedButton(onClick = { historyOffset = 0 }) {
+                            Button(onClick = { historyOffset = 0 }) {
                                 Text("回到最新")
                             }
                         }
@@ -374,7 +374,7 @@ private fun AgentOutputCard(agent: Agent) {
                                 color = PicoTheme.colorScheme.error,
                                 style = PicoTheme.typography.bodySmall,
                             )
-                            ElevatedButton(onClick = { historyRequestKey += 1 }) {
+                            Button(onClick = { historyRequestKey += 1 }) {
                                 Text("重试")
                             }
                         }
@@ -590,7 +590,7 @@ private fun AgentActionRow(agent: Agent) {
         horizontalArrangement = Arrangement.spacedBy(10.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        ElevatedButton(
+        Button(
             onClick = {
                 BridgeClient.sendAction(
                     action = "send_message",
@@ -602,13 +602,13 @@ private fun AgentActionRow(agent: Agent) {
         ) {
             Text("继续")
         }
-        ElevatedButton(
+        Button(
             onClick = { BridgeClient.sendAction(action = "cancel", agentId = agent.id) },
             enabled = agent.capabilities.cancel,
         ) {
             Text("停止")
         }
-        ElevatedButton(onClick = { BridgeClient.refresh() }) {
+        Button(onClick = { BridgeClient.refresh() }) {
             Text("刷新")
         }
     }
@@ -660,7 +660,7 @@ private fun ComposerCard(agent: Agent) {
                 singleLine = true,
                 enabled = canSend,
             )
-            ElevatedButton(onClick = { send() }, enabled = canSend && text.isNotBlank()) {
+            Button(onClick = { send() }, enabled = canSend && text.isNotBlank()) {
                 Text("发送")
             }
         }
@@ -733,7 +733,7 @@ private fun PendingCard(pending: Pending, agentId: String) {
         }
 
         Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-            ElevatedButton(
+            Button(
                 onClick = {
                     BridgeClient.sendAction(
                         action = "approve",
@@ -746,7 +746,7 @@ private fun PendingCard(pending: Pending, agentId: String) {
             ) {
                 Text("批准")
             }
-            ElevatedButton(
+            Button(
                 onClick = {
                     BridgeClient.sendAction(
                         action = "reject",

@@ -89,10 +89,10 @@ fun OnboardingPage() {
             style = PicoTheme.typography.titleMedium,
         )
         Row(horizontalArrangement = Arrangement.spacedBy(14.dp)) {
-            ElevatedButton(onClick = { startDemo() }) {
+            Button(onClick = { startDemo() }) {
                 Text("开始体验演示")
             }
-            ElevatedButton(onClick = { connectPc() }) {
+            Button(onClick = { connectPc() }) {
                 Text("连接我的电脑")
             }
         }

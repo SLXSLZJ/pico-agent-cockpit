@@ -202,10 +202,10 @@ fun SettingsPage() {
             horizontalArrangement = Arrangement.spacedBy(10.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            ElevatedButton(onClick = { save() }) {
+            Button(onClick = { save() }) {
                 Text("保存并重连")
             }
-            ElevatedButton(
+            Button(
                 onClick = {
                     host = BridgeConfig.DEFAULT_HOST
                     port = BridgeConfig.DEFAULT_PORT.toString()
@@ -218,7 +218,7 @@ fun SettingsPage() {
                 Text("填入默认值")
             }
             // 4 位配对码流程：自动发现 + 配对；手填 token 仍保留给高级用户。
-            ElevatedButton(
+            Button(
                 onClick = {
                     AppStore.setConnectVisible(true)
                     // 关掉设置窗，避免盖住主窗里的配对页。
@@ -228,7 +228,7 @@ fun SettingsPage() {
                 Text("重新配对")
             }
             Spacer(Modifier.weight(1f))
-            ElevatedButton(onClick = { navigator.closeWindowContainer() }) {
+            Button(onClick = { navigator.closeWindowContainer() }) {
                 Text("关闭")
             }
         }
