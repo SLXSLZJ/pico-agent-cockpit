@@ -125,13 +125,13 @@ fun NotificationHost() {
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.End),
                 ) {
-                    Button(onClick = {
+                    ElevatedButton(onClick = {
                         AppStore.markNotificationRead(notification.id)
                         visible = false
                     }) {
                         Text("忽略")
                     }
-                    Button(onClick = {
+                    ElevatedButton(onClick = {
                         notification.agentId?.let {
                             AppStore.selectAgent(it)
                             navigator.openWindowContainer("AgentDetail", tag = "detail")
@@ -154,7 +154,7 @@ fun NotificationHost() {
 fun NotificationBadge() {
     val count = AppStore.state.unreadNotificationCount
     if (count <= 0) return
-    Button(onClick = { AppStore.markAllNotificationsRead() }) {
+    ElevatedButton(onClick = { AppStore.markAllNotificationsRead() }) {
         Text("通知 $count")
     }
 }

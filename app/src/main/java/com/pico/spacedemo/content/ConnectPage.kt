@@ -198,7 +198,7 @@ fun ConnectPage(onClose: () -> Unit = {}) {
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(12.dp),
         ) {
-            Button(onClick = { startScan() }, enabled = !scanning) {
+            ElevatedButton(onClick = { startScan() }, enabled = !scanning) {
                 Text(if (scanning) "扫描中…" else "自动发现")
             }
             Text(
@@ -251,7 +251,7 @@ fun ConnectPage(onClose: () -> Unit = {}) {
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(12.dp),
             ) {
-                Button(onClick = { pairNow() }, enabled = canPair) {
+                ElevatedButton(onClick = { pairNow() }, enabled = canPair) {
                     Text(if (pairing) "配对中…" else "配对并连接")
                 }
                 Text(
@@ -274,17 +274,17 @@ fun ConnectPage(onClose: () -> Unit = {}) {
             horizontalArrangement = Arrangement.spacedBy(10.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            Button(onClick = { selectEmulator() }) {
+            ElevatedButton(onClick = { selectEmulator() }) {
                 Text("模拟器 10.0.2.2")
             }
-            Button(onClick = {
+            ElevatedButton(onClick = {
                 onClose()
                 navigator.openWindowContainer("Settings")
             }) {
                 Text("手动输入 IP")
             }
             Spacer(Modifier.weight(1f))
-            Button(onClick = { onClose() }) {
+            ElevatedButton(onClick = { onClose() }) {
                 Text("返回")
             }
         }

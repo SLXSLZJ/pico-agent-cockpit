@@ -128,10 +128,10 @@ fun AgentBoardPage() {
                 horizontalArrangement = Arrangement.spacedBy(20.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
-                Button(onClick = { navigator.openWindowContainer("Wallet", tag = "wallet") }) {
+                ElevatedButton(onClick = { navigator.openWindowContainer("Wallet", tag = "wallet") }) {
                     Text("钱包")
                 }
-                Button(onClick = { navigator.openWindowContainer("Settings", tag = "settings") }) {
+                ElevatedButton(onClick = { navigator.openWindowContainer("Settings", tag = "settings") }) {
                     Text("设置")
                 }
             }
@@ -227,7 +227,7 @@ fun AgentBoardPage() {
             }
 
             if (remaining > 0) {
-                Button(
+                ElevatedButton(
                     onClick = { visibleCount += PAGE_SIZE },
                     modifier = Modifier.fillMaxWidth(),
                 ) {

@@ -8,8 +8,10 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.RowScope
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.CircleShape
@@ -19,15 +21,21 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.draw.shadow
+import androidx.compose.ui.geometry.CornerRadius
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.pico.spacedemo.data.Agent
 import com.pico.spacedemo.data.AgentStatus
 import com.pico.spacedemo.data.AppStore
 import com.pico.spacedemo.data.ConnectionStatus
+import com.pico.spatial.ui.design.Button
 import com.pico.spatial.ui.design.LinearProgressIndicator
 import com.pico.spatial.ui.design.NumberBadge
 import com.pico.spatial.ui.design.PicoTheme
@@ -232,11 +240,41 @@ internal fun SurfaceCard(
     Column(
         modifier = modifier
             .fillMaxWidth()
+            .shadow(10.dp, CardShape, clip = false)
             .clip(CardShape)
             .background(PicoTheme.colorScheme.fillSecondary)
             .border(1.dp, PicoTheme.colorScheme.dividerLine, CardShape)
             .padding(16.dp),
         verticalArrangement = Arrangement.spacedBy(8.dp),
+        content = content,
+    )
+}
+
+/**
+ * PICO Spatial UI 的 Button 只有尺寸/颜色/形状，没有 elevation 参数。
+ * 这里在按钮背后画一层向下偏移的圆角底盘，制造“按钮离面板几毫米”的
+ * 空间层次；不依赖阴影通道，因此在 Compose 空间窗口里也能稳定显示。
+ */
+internal fun Modifier.spatialLift(lift: Dp = 5.dp): Modifier = drawBehind {
+    drawRoundRect(
+        color = Color.Black.copy(alpha = 0.16f),
+        topLeft = Offset(0f, lift.toPx()),
+        size = size,
+        cornerRadius = CornerRadius(size.height / 2f),
+    )
+}
+
+@Composable
+internal fun ElevatedButton(
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+    enabled: Boolean = true,
+    content: @Composable RowScope.() -> Unit,
+) {
+    Button(
+        onClick = onClick,
+        modifier = modifier.spatialLift(),
+        enabled = enabled,
         content = content,
     )
 }
@@ -304,6 +342,7 @@ internal fun AgentCard(
     Column(
         modifier = Modifier
             .fillMaxWidth()
+            .shadow(if (selected) 12.dp else 8.dp, CardShape, clip = false)
             .clip(CardShape)
             .background(
                 if (selected) PicoTheme.colorScheme.fillTertiary
